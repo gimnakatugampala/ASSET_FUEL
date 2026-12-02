@@ -1,0 +1,30 @@
+{
+  "Receipt": {
+    "endpoint": "https://bc.example.invalid/instance/ODataV4/Company('YourCompany')/FuelReceiptStaging",
+    "unique_external_id": true,
+    "external_id_field": "ExternalFuelEventId",
+    "document_field": "DocumentNo",
+    "fields": {
+      "Quantity": "litres",
+      "LocationCode": "site",
+      "SourceReference": "reference",
+      "FuelSlipNo": "slip",
+      "PostingDate": "posting_date"
+    },
+    "constants": {}
+  },
+  "Issue": {
+    "endpoint": "https://bc.example.invalid/instance/ODataV4/Company('YourCompany')/FuelIssueStaging",
+    "unique_external_id": true,
+    "external_id_field": "ExternalFuelEventId",
+    "document_field": "DocumentNo",
+    "fields": {
+      "Quantity": "litres",
+      "LocationCode": "site",
+      "AssetCode": "asset",
+      "FuelSlipNo": "slip",
+      "PostingDate": "posting_date"
+    },
+    "constants": {}
+  }
+}

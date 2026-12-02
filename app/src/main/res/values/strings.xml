@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Asset Fuel</string>
+    <string name="outside_shortcut">Outside</string>
+    <string name="outside_shortcut_long">Outside fuel</string>
+    <string name="setup_shortcut">Setup</string>
+    <string name="setup_shortcut_long">Tablet setup</string>
+</resources>
