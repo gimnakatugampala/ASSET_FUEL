@@ -4,7 +4,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import (BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Index)
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -18,10 +19,28 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class UTC(TypeDecorator):
+    """Stores UTC and always hands back timezone-aware values (SQLite drops the zone)."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is not None:
+            value = (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+            if dialect.name == "sqlite":
+                value = value.replace(tzinfo=None)
+        return value
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value
+
+
 class Revisioned:
     """Rows the tablets copy. Every change bumps `revision` so tablets fetch only what changed."""
     revision: Mapped[int] = mapped_column(BigInteger, default=0, index=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow, onupdate=utcnow)
 
 
 class Counter(Base):
@@ -43,9 +62,9 @@ class User(Base):
     store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_email: Mapped[bool] = mapped_column(Boolean, default=True)
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(UTC())
     revision: Mapped[int] = mapped_column(BigInteger, default=0, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
 
 
 class Location(Revisioned, Base):
@@ -81,8 +100,8 @@ class Device(Base):
     letter: Mapped[str] = mapped_column(String(2))  # A, B, ... keeps slip numbers unique per tablet
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    enrolled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    enrolled_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    last_seen_at: Mapped[datetime | None] = mapped_column(UTC())
     store: Mapped[Store] = relationship()
 
 
@@ -90,7 +109,7 @@ class EnrollCode(Base):
     __tablename__ = "enroll_code"
     code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     store_id: Mapped[str] = mapped_column(ForeignKey("store.id"))
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(UTC())
     used: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[str] = mapped_column(ForeignKey("user_account.id"))
 
@@ -109,9 +128,9 @@ class Asset(Revisioned, Base):
     tank_ml: Mapped[int | None] = mapped_column(BigInteger)
     home_location_code: Mapped[str | None] = mapped_column(String(20))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    label_printed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    label_printed_at: Mapped[datetime | None] = mapped_column(UTC())
     label_printed_by: Mapped[str | None] = mapped_column(String(120))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
 
 
 class Station(Revisioned, Base):
@@ -154,8 +173,8 @@ class Movement(Base):
     corrects_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"))
     recorded_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
     device_id: Mapped[str | None] = mapped_column(ForeignKey("device.id"))
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    occurred_at: Mapped[datetime] = mapped_column(UTC(), index=True)
+    received_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
     content_hash: Mapped[str] = mapped_column(String(64))
     duplicate_receipt: Mapped[bool] = mapped_column(Boolean, default=False)
     has_photo: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -164,7 +183,7 @@ class Movement(Base):
     erp_document_no: Mapped[str | None] = mapped_column(String(40))
     erp_entry_no: Mapped[int | None] = mapped_column(BigInteger)
     erp_linked_by: Mapped[str | None] = mapped_column(String(20))  # auto | manual
-    erp_posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    erp_posted_at: Mapped[datetime | None] = mapped_column(UTC())
 
     store: Mapped[Store | None] = relationship()
     asset: Mapped[Asset | None] = relationship()
@@ -187,11 +206,11 @@ class StockCount(Base):
     status: Mapped[str] = mapped_column(String(12), default="open")  # open | matched | approved | recount
     counted_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
     device_id: Mapped[str | None] = mapped_column(ForeignKey("device.id"))
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    occurred_at: Mapped[datetime] = mapped_column(UTC())
+    received_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
     content_hash: Mapped[str] = mapped_column(String(64))
     decided_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(UTC())
     decision_reason: Mapped[str] = mapped_column(String(250), default="")
     adjustment_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"))
     store: Mapped[Store] = relationship()
@@ -207,9 +226,9 @@ class CorrectionRequest(Base):
     reason: Mapped[str] = mapped_column(String(250))
     status: Mapped[str] = mapped_column(String(12), default="open")  # open | approved | rejected
     requested_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
-    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    requested_at: Mapped[datetime] = mapped_column(UTC())
     decided_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(UTC())
     decision_note: Mapped[str] = mapped_column(String(250), default="")
     adjustment_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"))
     content_hash: Mapped[str] = mapped_column(String(64))
@@ -222,7 +241,7 @@ class Reprint(Base):
     slip_no: Mapped[str] = mapped_column(String(40))
     printed_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
     device_id: Mapped[str | None] = mapped_column(ForeignKey("device.id"))
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    occurred_at: Mapped[datetime] = mapped_column(UTC())
 
 
 class Photo(Base):
@@ -232,7 +251,7 @@ class Photo(Base):
     mime: Mapped[str] = mapped_column(String(40))
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(Integer)
-    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    uploaded_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
 
 
 class Alert(Base):
@@ -250,9 +269,9 @@ class Alert(Base):
     correction_id: Mapped[str | None] = mapped_column(ForeignKey("correction.id"))
     bc_entry_no: Mapped[int | None] = mapped_column(BigInteger)
     status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open | resolved
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow, index=True)
     resolved_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(UTC())
     resolution: Mapped[str] = mapped_column(String(250), default="")
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -270,7 +289,7 @@ class BcEntry(Base):
     quantity_ml: Mapped[int] = mapped_column(BigInteger)
     movement_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"))
     match: Mapped[str] = mapped_column(String(12), default="")  # slip | probable | none
-    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    fetched_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
 
 
 class Setting(Base):
@@ -282,7 +301,7 @@ class Setting(Base):
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    at: Mapped[datetime] = mapped_column(UTC(), default=utcnow, index=True)
     user_id: Mapped[str | None] = mapped_column(String(32))
     action: Mapped[str] = mapped_column(String(60))
     subject: Mapped[str] = mapped_column(String(120), default="")
@@ -292,7 +311,7 @@ class AuditLog(Base):
 class JobState(Base):
     __tablename__ = "job_state"
     name: Mapped[str] = mapped_column(String(40), primary_key=True)
-    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_at: Mapped[datetime | None] = mapped_column(UTC())
+    last_ok_at: Mapped[datetime | None] = mapped_column(UTC())
     last_error: Mapped[str] = mapped_column(Text, default="")
     cursor: Mapped[str] = mapped_column(String(60), default="")

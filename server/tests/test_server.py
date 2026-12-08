@@ -1,0 +1,389 @@
+from datetime import date, timedelta
+
+from conftest import at, issue, login, sync, uid
+
+from assetfuel import bc
+from assetfuel.db import session
+from assetfuel.models import BcEntry, Movement
+
+
+def alerts(client, admin, rule=None):
+    items = client.get("/api/v1/admin/alerts", headers=admin).json()["items"]
+    return [a for a in items if rule is None or a["rule"] == rule]
+
+
+def stock(client, admin):
+    return client.get("/api/v1/admin/stores", headers=admin).json()[0]["stock_ml"]
+
+
+# ---------------------------------------------------------------- sign-in and roles
+
+def test_login_rejects_wrong_password(client):
+    r = client.post("/api/v1/auth/login", json={"username": "admin", "password": "nope"})
+    assert r.status_code == 401
+    assert client.post("/api/v1/auth/login", json={"username": "ghost", "password": "nope"}).status_code == 401
+
+
+def test_me_and_password_change(client, admin):
+    assert client.get("/api/v1/auth/me", headers=admin).json()["role"] == "admin"
+    assert client.post("/api/v1/auth/password", headers=admin, json={"current": "x", "new": "y" * 12}).status_code == 400
+    assert client.post("/api/v1/auth/password", headers=admin, json={"current": "correct-horse-1", "new": "short"}).status_code == 400
+    assert client.post("/api/v1/auth/password", headers=admin, json={"current": "correct-horse-1", "new": "a-new-password"}).status_code == 200
+    login(client, "admin", "a-new-password")
+
+
+def test_requests_without_token_are_refused(client, setup):
+    assert client.get("/api/v1/admin/dashboard").status_code == 401
+    assert client.post("/api/v1/tablet/sync", json={}).status_code == 401
+    assert client.post("/api/v1/tablet/sync", headers={"Authorization": "Bearer wrong"}, json={}).status_code == 401
+
+
+def test_office_can_view_but_not_approve_or_change_setup(client, setup, office):
+    assert client.get("/api/v1/admin/dashboard", headers=office).status_code == 200
+    assert client.post("/api/v1/admin/assets", headers=office, json={"kind": "vehicle", "plate": "AB 1234"}).status_code == 403
+    assert client.put("/api/v1/admin/settings", headers=office, json={"refuel_hours": "4"}).status_code == 403
+
+
+def test_enroll_code_works_once(client, setup, admin):
+    code = client.post(f"/api/v1/admin/stores/{setup['store']['id']}/enroll-code", headers=admin).json()["code"]
+    second = client.post("/api/v1/tablet/enroll", json={"code": code}).json()
+    assert second["letter"] == "B"  # first tablet got A, so slip numbers never clash
+    assert client.post("/api/v1/tablet/enroll", json={"code": code}).status_code == 400
+
+
+def test_disabled_tablet_is_refused(client, setup, admin):
+    devices = client.get("/api/v1/admin/stores", headers=admin).json()[0]["devices"]
+    client.patch(f"/api/v1/admin/devices/{devices[0]['id']}", headers=admin, json={"active": False})
+    assert client.post("/api/v1/tablet/sync", headers=setup["tablet"], json={}).status_code == 401
+
+
+# ---------------------------------------------------------------- tablet sync and stock
+
+def test_first_sync_downloads_everything_the_tablet_needs(client, setup):
+    data = sync(client, setup)
+    assert data["store"]["stock_ml"] == 1_000_000
+    assert {a["plate"] for a in data["assets"]} == {"LN 3374", "PC200 08"}
+    assert [k["name"] for k in data["storekeepers"]] == ["Sunil"]
+    assert data["storekeepers"][0]["pin_hash"].startswith("pbkdf2_sha256$60000$")
+    assert data["stations"][0]["name"] == "Ceypetco Kadawatha"
+    assert data["settings"]["quick_litres"] == "20,40,60,80,100,200"
+    again = sync(client, setup, cursor=data["cursor"])
+    assert again["assets"] == [] and again["movements"] == []
+
+
+def test_receipt_and_issues_change_stock(client, setup, admin):
+    receipt = {"id": uid(), "kind": "receipt", "slip_no": "GRN-KDW-A00001", "occurred_at": at(5),
+               "litres_ml": 3_300_000, "expected_ml": 3_300_000, "reference": "PO-1", "recorded_by": setup["keeper"]["id"]}
+    out = sync(client, setup, movements=[receipt, issue(setup, 120, hours_ago=3), issue(setup, 200, asset="site", hours_ago=2)])
+    assert len(out["accepted"]) == 3 and out["rejected"] == []
+    assert out["store"]["stock_ml"] == 1_000_000 + 3_300_000 - 120_000 - 200_000
+    history = client.get(f"/api/v1/admin/assets/{setup['lorry']['id']}/history", headers=admin).json()
+    assert history["total_ml"] == 120_000
+
+
+def test_sync_is_safe_to_repeat_but_not_to_change(client, setup):
+    entry = issue(setup, 50)
+    assert sync(client, setup, movements=[entry])["accepted"] == [entry["id"]]
+    assert sync(client, setup, movements=[entry])["accepted"] == [entry["id"]]  # retry after a lost reply
+    changed = dict(entry, litres_ml=60_000)
+    assert sync(client, setup, movements=[changed])["rejected"][0]["reason"].startswith("Slip")
+    reused = dict(issue(setup, 10), slip_no=entry["slip_no"])
+    assert "already used" in sync(client, setup, movements=[reused])["rejected"][0]["reason"]
+    with session() as db:
+        assert db.query(Movement).filter(Movement.kind == "issue").count() == 1
+
+
+def test_bad_entries_are_rejected_one_by_one(client, setup):
+    good = issue(setup, 20)
+    unknown = issue(setup, 20, asset_id=uid())
+    future = issue(setup, 20, occurred_at=at(-48))
+    out = sync(client, setup, movements=[good, unknown, future])
+    assert out["accepted"] == [good["id"]]
+    assert len(out["rejected"]) == 2
+
+
+# ---------------------------------------------------------------- alerts
+
+def test_more_than_tank_raises_high_alert(client, setup, admin):
+    sync(client, setup, movements=[issue(setup, 350)])  # tank is 300 L
+    found = alerts(client, admin, "tank_exceeded")
+    assert found and found[0]["severity"] == "high"
+
+
+def test_type_limit_used_when_tank_unknown(client, setup, admin):
+    sync(client, setup, movements=[issue(setup, 500, asset="digger")])  # machine limit 600 L
+    assert alerts(client, admin, "tank_exceeded") == []
+    sync(client, setup, movements=[issue(setup, 650, asset="digger", hours_ago=20)])
+    assert len(alerts(client, admin, "tank_exceeded")) == 1
+
+
+def test_refuel_too_soon_and_two_places(client, setup, admin):
+    sync(client, setup, movements=[issue(setup, 50, hours_ago=4), issue(setup, 40, hours_ago=1)])
+    assert len(alerts(client, admin, "refuel_too_soon")) == 1
+    outside = {"id": uid(), "kind": "outside", "slip_no": "OUT-KDW-A00001", "occurred_at": at(0.5),
+               "litres_ml": 30_000, "asset_id": setup["lorry"]["id"], "station_id": setup["station"]["id"],
+               "reference": "R-778", "recorded_by": setup["keeper"]["id"]}
+    sync(client, setup, movements=[outside])
+    assert len(alerts(client, admin, "two_places")) == 1
+
+
+def test_negative_stock_alert(client, setup, admin):
+    sync(client, setup, movements=[issue(setup, 900, asset="site"), issue(setup, 200, asset="site", hours_ago=-1)])
+    assert alerts(client, admin, "negative_stock")
+
+
+def test_outside_fuel_rules(client, setup, admin):
+    base = {"kind": "outside", "occurred_at": at(30), "litres_ml": 40_000, "asset_id": setup["digger"]["id"],
+            "station_id": setup["station"]["id"], "recorded_by": setup["keeper"]["id"]}
+    no_ref = dict(base, id=uid(), slip_no="OUT-1", reference="")
+    assert "receipt number" in sync(client, setup, movements=[no_ref])["rejected"][0]["reason"]
+    first = dict(base, id=uid(), slip_no="OUT-2", reference="R-1", authorised_ml=50_000, plate_mismatch=True)
+    again = dict(base, id=uid(), slip_no="OUT-3", reference="R-1", occurred_at=at(10))
+    out = sync(client, setup, movements=[first, again])
+    assert len(out["accepted"]) == 2
+    rules = {a["rule"] for a in alerts(client, admin)}
+    assert {"duplicate_receipt", "plate_mismatch", "receipt_below_authorised"} <= rules
+    assert out["store"]["stock_ml"] == 1_000_000  # outside fuel never touches store stock
+
+
+def test_short_delivery(client, setup, admin):
+    receipt = {"id": uid(), "kind": "receipt", "slip_no": "GRN-9", "occurred_at": at(), "litres_ml": 6_500_000,
+               "expected_ml": 6_600_000, "reference": "DN-55"}
+    sync(client, setup, movements=[receipt])
+    assert alerts(client, admin, "short_delivery")
+
+
+def test_typed_ratio_daily_check(client, setup, admin):
+    from datetime import datetime, timezone
+    from assetfuel import alerts as rules
+    entries = [issue(setup, 10, hours_ago=i * 0.1 + 7 * (i % 2), scan_method="digits", asset="lorry" if i % 2 else "digger")
+               for i in range(6)]
+    sync(client, setup, movements=entries)
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc))
+        db.commit()
+    assert alerts(client, admin, "typed_instead_of_scanned")
+
+
+# ---------------------------------------------------------------- counts and corrections
+
+def test_count_gap_then_approval_adjusts_stock(client, setup, admin):
+    sync(client, setup, movements=[issue(setup, 100, asset="site", hours_ago=2)])
+    count = {"id": uid(), "slip_no": "CNT-1", "occurred_at": at(1), "expected_ml": 900_000, "counted_ml": 850_000,
+             "recorded_by": setup["keeper"]["id"]}
+    sync(client, setup, counts=[count])
+    gap = alerts(client, admin, "count_gap")
+    assert gap and gap[0]["severity"] == "high"  # 50 L is over the 20 L / 2% line
+    # a later issue must not change the adjustment: it is based on stock at count time
+    sync(client, setup, movements=[issue(setup, 10, asset="site", hours_ago=0)])
+    waiting = client.get("/api/v1/admin/counts?status=open", headers=admin).json()
+    assert waiting[0]["server_stock_ml"] == 900_000
+    office = login(client, "office", "correct-horse-2")
+    assert client.post(f"/api/v1/admin/counts/{count['id']}/approve", headers=office, json={"reason": "ok"}).status_code == 403
+    r = client.post(f"/api/v1/admin/counts/{count['id']}/approve", headers=admin, json={"reason": "Leak found"})
+    assert r.json()["adjustment_ml"] == -50_000
+    assert stock(client, admin) == 1_000_000 - 100_000 - 10_000 - 50_000
+    assert alerts(client, admin, "count_gap") == []
+    assert client.post(f"/api/v1/admin/counts/{count['id']}/approve", headers=admin, json={"reason": "again"}).status_code == 400
+
+
+def test_matching_count_needs_nothing(client, setup, admin):
+    count = {"id": uid(), "slip_no": "CNT-2", "occurred_at": at(), "expected_ml": 1_000_000, "counted_ml": 1_000_000}
+    sync(client, setup, counts=[count])
+    assert client.get("/api/v1/admin/counts", headers=admin).json()[0]["status"] == "matched"
+
+
+def test_correction_approval_adds_adjustment_and_keeps_original(client, setup, admin):
+    entry = issue(setup, 80)
+    sync(client, setup, movements=[entry])
+    fix = {"id": uid(), "movement_id": entry["id"], "proposed_ml": 60_000, "reason": "Typed 80, gave 60",
+           "requested_at": at(-0.1), "recorded_by": setup["keeper"]["id"]}
+    sync(client, setup, corrections=[fix])
+    assert alerts(client, admin, "correction_requested")
+    r = client.post(f"/api/v1/admin/corrections/{fix['id']}/approve", headers=admin, json={"reason": "Checked meter"})
+    assert r.json()["change_ml"] == -20_000
+    assert stock(client, admin) == 1_000_000 - 60_000
+    detail = client.get(f"/api/v1/admin/movements/{entry['id']}", headers=admin).json()
+    assert detail["movement"]["litres_ml"] == 80_000  # the original slip is never edited
+    assert detail["adjustments"][0]["store_delta_ml"] == 20_000
+    history = client.get(f"/api/v1/admin/assets/{setup['lorry']['id']}/history", headers=admin).json()
+    assert history["total_ml"] == 60_000
+    # a second correction counts from the corrected value
+    fix2 = dict(fix, id=uid(), proposed_ml=70_000, reason="Second look")
+    sync(client, setup, corrections=[fix2])
+    assert client.post(f"/api/v1/admin/corrections/{fix2['id']}/approve", headers=admin, json={"reason": "ok"}).json()["change_ml"] == 10_000
+
+
+def test_correction_reject(client, setup, admin):
+    entry = issue(setup, 80)
+    fix = {"id": uid(), "movement_id": entry["id"], "proposed_ml": 10_000, "reason": "x?", "requested_at": at()}
+    sync(client, setup, movements=[entry], corrections=[fix])
+    client.post(f"/api/v1/admin/corrections/{fix['id']}/reject", headers=admin, json={"reason": "Slip is right"})
+    assert stock(client, admin) == 920_000
+
+
+# ---------------------------------------------------------------- photos
+
+def test_photo_upload_once(client, setup, admin):
+    receipt = {"id": uid(), "kind": "receipt", "slip_no": "GRN-P", "occurred_at": at(), "litres_ml": 1_000_000}
+    sync(client, setup, movements=[receipt])
+    url = f"/api/v1/tablet/movements/{receipt['id']}/photo"
+    jpeg = b"\xff\xd8\xff\xe0" + b"0" * 100
+    assert client.put(url, headers=setup["tablet"], content=b"not a jpeg").status_code == 400
+    assert client.put(url, headers=setup["tablet"], content=jpeg).status_code == 200
+    assert client.put(url, headers=setup["tablet"], content=jpeg + b"1").status_code == 200  # original kept
+    got = client.get(f"/api/v1/admin/movements/{receipt['id']}/photo", headers=admin)
+    assert got.status_code == 200 and got.content == jpeg
+
+
+# ---------------------------------------------------------------- Business Central
+
+class FakeBc:
+    def __init__(self, locations=(), entries=()):
+        self.locations, self.entries = list(locations), list(entries)
+
+    def get_all(self, service, params):
+        if service == "AF_Locations":
+            return self.locations
+        last = int(params["$filter"].rsplit(" ", 1)[1])
+        return [e for e in self.entries if e["Entry_No"] > last]
+
+
+def bc_row(no, doc, qty, ext="", day=None, location="KDW-FUEL1"):
+    day = day or (date.today() - timedelta(days=1)).isoformat()
+    return {"Entry_No": no, "Posting_Date": day, "Entry_Type": "Negative Adjmt.", "Document_No": doc,
+            "External_Document_No": ext, "Item_No": "800052", "Description": "Diesel", "Location_Code": location,
+            "Quantity": qty}
+
+
+def test_bc_locations_and_slip_match(client, setup, admin, monkeypatch):
+    monkeypatch.setattr(bc.settings, "bc_odata_base", "https://bc.example/ODataV4/Company('X')")
+    entry = issue(setup, 120, slip="GIN-KDW-A00007")
+    other = issue(setup, 75, asset="site", hours_ago=2)
+    sync(client, setup, movements=[entry, other])
+    fake = FakeBc([{"Code": "CRSH01", "Name": "Crusher"}],
+                  [bc_row(1, "GIN-0001", -120, ext="GIN-KDW-A00007"),
+                   bc_row(2, "GIN-0002", -75),                 # no slip number: one probable match
+                   bc_row(3, "GIN-0003", -33),                 # nothing in the app
+                   bc_row(4, "GIN-0004", -50, ext="GIN-KDW-A00007")])  # same slip, other litres
+    with session() as db:
+        assert bc.sync_locations(db, fake) == 1
+        assert bc.sync_ledger(db, fake) == 4
+    erp = client.get("/api/v1/admin/erp", headers=admin).json()
+    posted = {m["slip_no"]: m for m in erp["posted"]}
+    assert posted["GIN-KDW-A00007"]["erp_linked_by"] == "slip"
+    assert posted[other["slip_no"]]["erp_linked_by"] == "probable"
+    assert [e["entry_no"] for e in erp["missing_in_app"]] == [3]
+    assert alerts(client, admin, "bc_mismatch")
+    assert any(l["code"] == "CRSH01" for l in client.get("/api/v1/admin/locations", headers=admin).json())
+    # the BC entry with no slip becomes an alert once the grace time has passed
+    from datetime import datetime, timezone
+    from assetfuel import alerts as rules
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc) + timedelta(days=2))
+        db.commit()
+    missing = alerts(client, admin, "bc_missing_slip")
+    assert missing and missing[0]["severity"] == "high"
+    # office links it by hand; the alert closes
+    third = issue(setup, 33, asset="site", hours_ago=1)
+    sync(client, setup, movements=[third])
+    r = client.post("/api/v1/admin/erp/entries/3/link", headers=login(client, "office", "correct-horse-2"),
+                    json={"movement_id": third["id"]})
+    assert r.status_code == 200
+    assert alerts(client, admin, "bc_missing_slip") == []
+
+
+def test_unposted_slip_alert_and_manual_link(client, setup, admin, monkeypatch):
+    monkeypatch.setattr(bc.settings, "bc_odata_base", "https://bc.example/x")
+    old = issue(setup, 40, hours_ago=24 * 12)
+    sync(client, setup, movements=[old])
+    from datetime import datetime, timezone
+    from assetfuel import alerts as rules
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc))
+        db.commit()
+    assert alerts(client, admin, "slip_unposted")
+    client.post(f"/api/v1/admin/movements/{old['id']}/erp", headers=admin, json={"document_no": "GIN-8877"})
+    assert alerts(client, admin, "slip_unposted") == []
+
+
+def test_bc_switched_off_reports_clearly(client, setup, admin):
+    r = client.post("/api/v1/admin/erp/sync", headers=admin).json()
+    assert r["ok"] is False and "switched off" in r["error"]
+
+
+def test_bc_amounts_are_exact():
+    assert bc._ml("-120.5") == -120_500
+    assert bc._ml(33.333) == 33_333
+
+
+# ---------------------------------------------------------------- setup, labels, Excel, reports
+
+def test_duplicate_plate_refused(client, setup, admin):
+    r = client.post("/api/v1/admin/assets", headers=admin, json={"kind": "vehicle", "plate": "LN 3374"})
+    assert r.status_code == 400 and "already registered" in r.json()["detail"]
+
+
+def test_storekeeper_needs_pin_and_pin_change_reaches_tablet(client, setup, admin):
+    assert client.post("/api/v1/admin/users", headers=admin, json={"name": "Kamal", "role": "storekeeper"}).status_code == 400
+    cursor = sync(client, setup)["cursor"]
+    client.patch(f"/api/v1/admin/users/{setup['keeper']['id']}", headers=admin, json={"pin": "9090"})
+    keepers = sync(client, setup, cursor=cursor)["storekeepers"]
+    assert keepers and keepers[0]["pin_hash"]
+    client.patch(f"/api/v1/admin/users/{setup['keeper']['id']}", headers=admin, json={"store_id": None, "active": False})
+    keepers = sync(client, setup, cursor=cursor)["storekeepers"]
+    assert keepers[0]["active"] is False
+
+
+def test_labels_pdf_marks_printed(client, setup, admin):
+    r = client.post("/api/v1/admin/assets/labels.pdf", headers=admin, json={"unprinted_only": True})
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+    assets = client.get("/api/v1/admin/assets", headers=admin).json()
+    assert all(a["label_printed_at"] for a in assets)
+    assert client.post("/api/v1/admin/assets/labels.pdf", headers=admin, json={"unprinted_only": True}).status_code == 400
+
+
+def test_excel_import_and_export(client, setup, admin):
+    template = client.get("/api/v1/admin/assets/template.xlsx", headers=admin)
+    r = client.post("/api/v1/admin/assets/import", headers=admin,
+                    files={"file": ("vehicles.xlsx", template.content, "application/octet-stream")})
+    assert r.json() == {"created": 0, "updated": 2, "problems": []}  # both sample plates already exist (PC200-08 = PC200 08)
+    csv = "Plate,Type,Ownership,Tank litres\nNB-1234,Lorry,Company,250\nEX 77,Excavator,Rented,oops\n"
+    r = client.post("/api/v1/admin/assets/import", headers=admin, files={"file": ("list.csv", csv.encode(), "text/csv")})
+    assert r.json()["created"] == 2 and r.json()["problems"]
+    kinds = {a["plate"]: a["kind"] for a in client.get("/api/v1/admin/assets", headers=admin).json()}
+    assert kinds["EX 77"] == "machine" and kinds["NB 1234"] == "vehicle"
+    sync(client, setup, movements=[issue(setup, 25)])
+    today = date.today()
+    x = client.get(f"/api/v1/admin/reports/movements.xlsx?start={today - timedelta(days=3)}&end={today}", headers=admin)
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+
+
+def test_consumption_report_and_dashboard(client, setup, admin):
+    sync(client, setup, movements=[issue(setup, 25), issue(setup, 40, asset="digger", hours_ago=1),
+                                   issue(setup, 100, asset="site", hours_ago=2)])
+    today = date.today()
+    r = client.get(f"/api/v1/admin/reports/consumption?start={today - timedelta(days=3)}&end={today}&group=asset",
+                   headers=admin).json()
+    assert {i["label"]: i["from_stores_ml"] for i in r["items"]} == {"LN 3374": 25_000, "PC200 08": 40_000}
+    sites = client.get(f"/api/v1/admin/reports/consumption?start={today - timedelta(days=3)}&end={today}&group=site",
+                       headers=admin).json()
+    assert sites["items"][0]["label"] == "VIC01"
+    d = client.get("/api/v1/admin/dashboard", headers=admin).json()
+    assert d["stores"][0]["stock_ml"] == 1_000_000 - 165_000
+    assert len(d["recent"]) == 4  # 3 issues + opening stock
+
+
+def test_settings_validation(client, admin):
+    assert client.put("/api/v1/admin/settings", headers=admin, json={"nope": "1"}).status_code == 400
+    assert client.put("/api/v1/admin/settings", headers=admin, json={"refuel_hours": "-1"}).status_code == 400
+    assert client.put("/api/v1/admin/settings", headers=admin, json={"quick_litres": "10, 20,x"}).status_code == 400
+    r = client.put("/api/v1/admin/settings", headers=admin, json={"quick_litres": "10, 20, 50", "refuel_hours": "4"})
+    assert r.json()["values"]["quick_litres"] == "10,20,50"
+
+
+def test_search_movements(client, setup, admin):
+    sync(client, setup, movements=[issue(setup, 25, slip="GIN-KDW-A00099"), issue(setup, 30, asset="digger", hours_ago=8)])
+    r = client.get("/api/v1/admin/movements?q=3374", headers=admin).json()
+    assert r["total"] == 1 and r["items"][0]["slip_no"] == "GIN-KDW-A00099"
+    assert client.get("/api/v1/admin/movements?kind=issue", headers=admin).json()["total"] == 2

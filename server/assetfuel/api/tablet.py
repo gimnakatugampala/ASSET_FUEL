@@ -1,0 +1,339 @@
+"""Tablet API: enrolment, two-way sync, receipt photos, asset history."""
+from __future__ import annotations
+
+import hashlib
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import alerts, serialize
+from ..config import settings
+from ..db import get_db
+from ..deps import current_device
+from ..ledger import (all_settings, audit, content_hash, ms_to_dt, next_revision, store_stock_ml)
+from ..models import (Asset, CorrectionRequest, Device, EnrollCode, Location, Movement, Photo, Reprint, Station,
+                      StockCount, Store, User)
+from ..security import new_device_token, token_hash
+
+router = APIRouter(prefix="/api/v1/tablet", tags=["tablet"])
+
+ID = re.compile(r"^[a-f0-9]{32}$")
+MAX_ML = 50_000_000  # 50,000 L: larger than any single delivery in the ledger
+MAX_PHOTO = 4 * 1024 * 1024
+
+
+class EnrollIn(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+    device_name: str = Field(default="Tablet", max_length=80)
+
+
+class MovementIn(BaseModel):
+    id: str
+    kind: str  # receipt | issue | outside
+    slip_no: str = Field(min_length=3, max_length=40)
+    occurred_at: int
+    litres_ml: int = Field(gt=0, le=MAX_ML)
+    recorded_by: str | None = None
+    dest_type: str | None = None  # asset | site (issue)
+    asset_id: str | None = None
+    dest_location_code: str | None = None
+    station_id: str | None = None
+    reference: str = Field(default="", max_length=80)
+    expected_ml: int | None = Field(default=None, ge=0, le=MAX_ML)
+    authorised_ml: int | None = Field(default=None, ge=0, le=MAX_ML)
+    reading: str = Field(default="", max_length=30)
+    note: str = Field(default="", max_length=250)
+    scan_method: str = Field(default="", max_length=10)
+    plate_mismatch: bool = False
+
+
+class CountIn(BaseModel):
+    id: str
+    slip_no: str = Field(min_length=3, max_length=40)
+    occurred_at: int
+    expected_ml: int = Field(ge=-MAX_ML, le=MAX_ML)
+    counted_ml: int = Field(ge=0, le=MAX_ML)
+    note: str = Field(default="", max_length=250)
+    recorded_by: str | None = None
+
+
+class CorrectionIn(BaseModel):
+    id: str
+    movement_id: str
+    proposed_ml: int = Field(ge=0, le=MAX_ML)
+    reason: str = Field(min_length=2, max_length=250)
+    requested_at: int
+    recorded_by: str | None = None
+
+
+class ReprintIn(BaseModel):
+    id: str
+    slip_no: str = Field(max_length=40)
+    occurred_at: int
+    recorded_by: str | None = None
+
+
+class SyncIn(BaseModel):
+    cursor: int = 0
+    movements: list[MovementIn] = Field(default_factory=list, max_length=200)
+    counts: list[CountIn] = Field(default_factory=list, max_length=50)
+    corrections: list[CorrectionIn] = Field(default_factory=list, max_length=50)
+    reprints: list[ReprintIn] = Field(default_factory=list, max_length=200)
+
+
+class Rejected(Exception):
+    pass
+
+
+@router.post("/enroll")
+def enroll(body: EnrollIn, db: Session = Depends(get_db)):
+    code = db.get(EnrollCode, token_hash(body.code.strip().upper()))
+    now = datetime.now(timezone.utc)
+    if code is None or code.used or code.expires_at.replace(tzinfo=code.expires_at.tzinfo or timezone.utc) < now:
+        raise HTTPException(400, "This setup code is wrong or has expired. Ask your supervisor for a new one.")
+    store = db.get(Store, code.store_id)
+    if store is None or not store.active:
+        raise HTTPException(400, "This store is not active")
+    used = {d.letter for d in db.scalars(select(Device).where(Device.store_id == store.id))}
+    letter = next(l for l in "ABCDEFGHJKLMNPQRSTUVWXYZ" if l not in used)
+    token, hashed = new_device_token()
+    device = Device(store_id=store.id, name=body.device_name.strip() or "Tablet", letter=letter, token_hash=hashed)
+    code.used = True
+    db.add(device)
+    db.flush()
+    audit(db, code.created_by, "device.enrolled", device.id, f"{store.code} tablet {letter}")
+    db.commit()
+    return {"device_id": device.id, "token": token, "letter": letter, "store": serialize.store(store, store_stock_ml(db, store.id))}
+
+
+def _check_id(value: str) -> None:
+    if not ID.match(value):
+        raise Rejected("Invalid record ID")
+
+
+def _user(db: Session, user_id: str | None, store: Store) -> User | None:
+    if not user_id:
+        return None
+    u = db.get(User, user_id)
+    if u is None or u.role != "storekeeper":
+        raise Rejected("Unknown storekeeper")
+    return u
+
+
+def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement | None:
+    """Returns the new row, or None when the same record was already accepted."""
+    _check_id(data.id)
+    store = device.store
+    payload = data.model_dump()
+    digest = content_hash(payload)
+    existing = db.get(Movement, data.id)
+    if existing is not None:
+        if existing.content_hash == digest:
+            return None
+        raise Rejected(f"Slip {data.slip_no} was already uploaded with different details")
+    if db.scalar(select(Movement.id).where(Movement.slip_no == data.slip_no)):
+        raise Rejected(f"Slip number {data.slip_no} is already used")
+    user = _user(db, data.recorded_by, store)
+    occurred = ms_to_dt(data.occurred_at)
+    now = datetime.now(timezone.utc)
+    if occurred > now + timedelta(minutes=10):
+        raise Rejected("The tablet clock is ahead. Check the date and time on the tablet.")
+    m = Movement(id=data.id, kind=data.kind, slip_no=data.slip_no, store_id=store.id, litres_ml=data.litres_ml,
+                 reference=data.reference.strip(), reading=data.reading.strip(), note=data.note.strip(),
+                 scan_method=data.scan_method, recorded_by=user.id if user else None, device_id=device.id,
+                 occurred_at=occurred, received_at=now, content_hash=digest)
+    if data.kind == "receipt":
+        m.store_delta_ml = data.litres_ml
+        m.expected_ml = data.expected_ml
+    elif data.kind == "issue":
+        m.store_delta_ml = -data.litres_ml
+        if data.dest_type == "asset":
+            asset = db.get(Asset, data.asset_id or "")
+            if asset is None:
+                raise Rejected("Unknown vehicle or machine")
+            m.dest_type, m.asset_id, m.asset_delta_ml = "asset", asset.id, data.litres_ml
+        elif data.dest_type == "site":
+            location = db.get(Location, data.dest_location_code or "")
+            if location is None:
+                raise Rejected("Unknown site")
+            m.dest_type, m.dest_location_code = "site", location.code
+        else:
+            raise Rejected("Choose a vehicle, machine or site")
+    elif data.kind == "outside":
+        asset = db.get(Asset, data.asset_id or "")
+        if asset is None:
+            raise Rejected("Unknown vehicle or machine")
+        if not data.reference.strip():
+            raise Rejected("Enter the station receipt number")
+        station = db.get(Station, data.station_id or "")
+        if station is None:
+            raise Rejected("Choose the filling station")
+        m.dest_type, m.asset_id, m.asset_delta_ml = "asset", asset.id, data.litres_ml
+        m.station_id, m.authorised_ml, m.plate_mismatch = station.id, data.authorised_ml, data.plate_mismatch
+        m.duplicate_receipt = db.scalar(select(Movement.id).where(
+            Movement.kind == "outside", Movement.station_id == station.id,
+            Movement.reference == m.reference)) is not None
+        m.erp_status = "pending"
+    else:
+        raise Rejected("Unknown entry type")
+    m.revision = next_revision(db)
+    db.add(m)
+    db.flush()
+    db.refresh(m)
+    alerts.check_movement(db, m)
+    return m
+
+
+def _accept_count(db: Session, device: Device, data: CountIn) -> None:
+    _check_id(data.id)
+    digest = content_hash(data.model_dump())
+    existing = db.get(StockCount, data.id)
+    if existing is not None:
+        if existing.content_hash != digest:
+            raise Rejected(f"Count {data.slip_no} was already uploaded with different details")
+        return
+    user = _user(db, data.recorded_by, device.store)
+    c = StockCount(id=data.id, revision=next_revision(db), slip_no=data.slip_no, store_id=device.store_id,
+                   expected_ml=data.expected_ml, counted_ml=data.counted_ml, note=data.note.strip(),
+                   counted_by=user.id if user else None, device_id=device.id, occurred_at=ms_to_dt(data.occurred_at),
+                   content_hash=digest)
+    db.add(c)
+    db.flush()
+    db.refresh(c)
+    alerts.check_count(db, c)
+
+
+def _accept_correction(db: Session, device: Device, data: CorrectionIn) -> None:
+    _check_id(data.id)
+    digest = content_hash(data.model_dump())
+    existing = db.get(CorrectionRequest, data.id)
+    if existing is not None:
+        if existing.content_hash != digest:
+            raise Rejected("This correction was already uploaded with different details")
+        return
+    movement = db.get(Movement, data.movement_id)
+    if movement is None:
+        raise Rejected("Upload the slip before its correction")
+    if movement.kind not in ("receipt", "issue", "outside"):
+        raise Rejected("This entry cannot be corrected from the tablet")
+    user = _user(db, data.recorded_by, device.store)
+    cr = CorrectionRequest(id=data.id, revision=next_revision(db), movement_id=movement.id, proposed_ml=data.proposed_ml,
+                           reason=data.reason.strip(), requested_by=user.id if user else None,
+                           requested_at=ms_to_dt(data.requested_at), content_hash=digest)
+    db.add(cr)
+    db.flush()
+    db.refresh(cr)
+    alerts.check_correction(db, cr)
+
+
+def _accept_reprint(db: Session, device: Device, data: ReprintIn) -> None:
+    _check_id(data.id)
+    if db.get(Reprint, data.id):
+        return
+    user = _user(db, data.recorded_by, device.store)
+    r = Reprint(id=data.id, slip_no=data.slip_no, printed_by=user.id if user else None, device_id=device.id,
+                occurred_at=ms_to_dt(data.occurred_at))
+    db.add(r)
+    db.flush()
+    alerts.check_reprint(db, r)
+
+
+def _apply(db: Session, fn, device: Device, item, accepted: list, rejected: list) -> None:
+    savepoint = db.begin_nested()
+    try:
+        fn(db, device, item)
+        savepoint.commit()
+        accepted.append(item.id)
+    except Rejected as error:
+        savepoint.rollback()
+        rejected.append({"id": item.id, "reason": str(error)})
+
+
+@router.post("/sync")
+def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = Depends(get_db)):
+    accepted: list[str] = []
+    rejected: list[dict] = []
+    for item in sorted(body.movements, key=lambda x: x.occurred_at):
+        _apply(db, _accept_movement, device, item, accepted, rejected)
+    for item in body.counts:
+        _apply(db, _accept_count, device, item, accepted, rejected)
+    for item in body.corrections:
+        _apply(db, _accept_correction, device, item, accepted, rejected)
+    for item in body.reprints:
+        _apply(db, _accept_reprint, device, item, accepted, rejected)
+    db.commit()
+
+    cursor = body.cursor
+    store = device.store
+    assets = db.scalars(select(Asset).where(Asset.revision > cursor)).all()
+    locations = db.scalars(select(Location).where(Location.revision > cursor)).all()
+    stations = db.scalars(select(Station).where(Station.revision > cursor)).all()
+    # Every changed storekeeper is sent, so a tablet also learns when someone moves away from its store.
+    keepers = db.scalars(select(User).where(User.role == "storekeeper", User.revision > cursor)).all()
+    movements = db.scalars(select(Movement).where(Movement.revision > cursor, Movement.store_id == store.id)
+                           .order_by(Movement.revision).limit(500)).all()
+    counts = db.scalars(select(StockCount).where(StockCount.revision > cursor, StockCount.store_id == store.id)).all()
+    corrections = db.scalars(select(CorrectionRequest).join(Movement, CorrectionRequest.movement_id == Movement.id)
+                             .where(CorrectionRequest.revision > cursor, Movement.store_id == store.id)).all()
+    revisions = [cursor] + [r.revision for group in (assets, locations, stations, keepers, movements, counts, corrections) for r in group]
+    more = len(movements) == 500
+    new_cursor = max(revisions) if not more else movements[-1].revision
+    names = {u.id: u.name for u in db.scalars(select(User).where(User.role == "storekeeper"))}
+    db.commit()
+    return {
+        "accepted": accepted, "rejected": rejected, "cursor": new_cursor, "more": more,
+        "server_time": int(datetime.now(timezone.utc).timestamp() * 1000),
+        "device": {"id": device.id, "letter": device.letter, "name": device.name},
+        "store": serialize.store(store, store_stock_ml(db, store.id)),
+        "assets": [serialize.asset(a) for a in assets],
+        "locations": [serialize.location(l) for l in locations],
+        "stations": [serialize.station(s) for s in stations],
+        "storekeepers": [serialize.storekeeper_for_tablet(u) if u.store_id in (None, store.id) and u.active
+                         else {"id": u.id, "name": u.name, "pin_hash": None, "active": False} for u in keepers],
+        "movements": [serialize.movement(m, names) for m in movements],
+        "counts": [serialize.count(c) for c in counts],
+        "corrections": [serialize.correction(c) for c in corrections],
+        "settings": {k: v for k, v in all_settings(db).items() if k in ("quick_litres", "max_issue_l_vehicle", "max_issue_l_machine", "refuel_hours")},
+    }
+
+
+@router.put("/movements/{movement_id}/photo")
+async def upload_photo(movement_id: str, request: Request, device: Device = Depends(current_device),
+                       db: Session = Depends(get_db)):
+    movement = db.get(Movement, movement_id)
+    if movement is None or movement.device_id != device.id:
+        raise HTTPException(404, "Upload the entry before its photo")
+    if movement.kind not in ("receipt", "outside"):
+        raise HTTPException(400, "Photos are kept for receipts and outside fills only")
+    body = await request.body()
+    if not 0 < len(body) <= MAX_PHOTO or not body.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(400, "Expected a JPEG photo up to 4 MB")
+    existing = db.get(Photo, movement_id)
+    if existing is not None:  # the original stays; a retry of the same upload is fine
+        return {"saved": True}
+    occurred = movement.occurred_at
+    folder = Path(settings.photo_dir) / f"{occurred:%Y}" / f"{occurred:%m}"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{movement_id}.jpg"
+    path.write_bytes(body)
+    db.add(Photo(movement_id=movement_id, path=str(path), mime="image/jpeg", sha256=hashlib.sha256(body).hexdigest(),
+                 size=len(body)))
+    movement.has_photo = True
+    movement.revision = next_revision(db)
+    db.commit()
+    return {"saved": True}
+
+
+@router.get("/assets/{asset_id}/history")
+def asset_history(asset_id: str, device: Device = Depends(current_device), db: Session = Depends(get_db)):
+    asset = db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(404, "Unknown vehicle or machine")
+    rows = db.scalars(select(Movement).where(Movement.asset_id == asset_id).order_by(Movement.occurred_at.desc()).limit(100)).all()
+    db.commit()
+    return {"asset": serialize.asset(asset), "movements": [serialize.movement(m) for m in rows]}

@@ -1,0 +1,862 @@
+"""Admin and office API: dashboard, records, approvals, setup, ERP status, reports.
+
+Roles: `office` can see everything, link BC documents and export. Only `admin`
+can approve, change setup, change settings or resolve alerts.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from .. import alerts, bc, excel, labels, serialize
+from ..config import settings
+from ..db import get_db
+from ..deps import admin_user, current_user
+from ..ledger import (DEFAULT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
+                      next_revision, normalise_plate, plate_digits, store_stock_ml, touch)
+from ..models import (Alert, Asset, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
+                      Movement, Photo, Setting, Station, StockCount, Store, User)
+from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
+
+router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
+MAX_IMPORT = 5 * 1024 * 1024
+
+
+def _get(db: Session, model, key, what: str):
+    row = db.get(model, key)
+    if row is None:
+        raise HTTPException(404, f"{what} not found")
+    return row
+
+
+def _local_day_start(day: date) -> datetime:
+    return datetime.combine(day, datetime.min.time(), settings.timezone).astimezone(timezone.utc)
+
+
+def _range(start: date | None, end: date | None) -> tuple[datetime | None, datetime | None]:
+    return (_local_day_start(start) if start else None, _local_day_start(end + timedelta(days=1)) if end else None)
+
+
+def _ml(value: float | None) -> int | None:
+    return None if value is None else int(round(value * 1000))
+
+
+def _names(db: Session) -> dict[str, str]:
+    return {u.id: u.name for u in db.scalars(select(User))}
+
+
+# ---------------------------------------------------------------- dashboard
+
+@router.get("/dashboard")
+def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    today = _local_day_start(datetime.now(settings.timezone).date())
+    stores = []
+    for s in db.scalars(select(Store).where(Store.active.is_(True)).order_by(Store.code)):
+        given = db.scalar(select(func.coalesce(func.sum(Movement.litres_ml), 0)).where(
+            Movement.store_id == s.id, Movement.kind == "issue", Movement.occurred_at >= today)) or 0
+        received = db.scalar(select(func.coalesce(func.sum(Movement.litres_ml), 0)).where(
+            Movement.store_id == s.id, Movement.kind == "receipt", Movement.occurred_at >= today)) or 0
+        last_seen = db.scalar(select(func.max(Device.last_seen_at)).where(Device.store_id == s.id))
+        stores.append({**serialize.store(s, store_stock_ml(db, s.id)), "given_today_ml": given,
+                       "received_today_ml": received, "tablet_last_seen": serialize.dt_to_ms(last_seen) if last_seen else None})
+    outside_today = db.scalar(select(func.coalesce(func.sum(Movement.litres_ml), 0)).where(
+        Movement.kind == "outside", Movement.occurred_at >= today)) or 0
+    open_counts = dict(db.execute(select(Alert.severity, func.count()).where(Alert.status == "open").group_by(Alert.severity)).all())
+    names = _names(db)
+    recent = db.scalars(select(Movement).order_by(Movement.received_at.desc()).limit(20)).all()
+    return {
+        "stores": stores,
+        "outside_today_ml": outside_today,
+        "alerts_open": {"high": open_counts.get("high", 0), "medium": open_counts.get("medium", 0), "low": open_counts.get("low", 0)},
+        "counts_waiting": db.scalar(select(func.count()).select_from(StockCount).where(StockCount.status == "open")) or 0,
+        "corrections_waiting": db.scalar(select(func.count()).select_from(CorrectionRequest).where(CorrectionRequest.status == "open")) or 0,
+        "recent": [serialize.movement(m, names) for m in recent],
+        "erp": _erp_status(db),
+    }
+
+
+# ---------------------------------------------------------------- movements
+
+@router.get("/movements")
+def list_movements(kind: str | None = None, store_id: str | None = None, asset_id: str | None = None,
+                   erp_status: str | None = None, start: date | None = None, end: date | None = None,
+                   q: str | None = Query(default=None, max_length=40), limit: int = Query(default=50, le=500),
+                   offset: int = 0, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = _movement_query(kind, store_id, asset_id, erp_status, start, end, q)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.scalars(query.order_by(Movement.occurred_at.desc()).limit(limit).offset(offset)).all()
+    names = _names(db)
+    return {"total": total, "items": [serialize.movement(m, names) for m in rows]}
+
+
+def _movement_query(kind, store_id, asset_id, erp_status, start, end, q):
+    query = select(Movement)
+    if kind:
+        query = query.where(Movement.kind.in_(kind.split(",")))
+    if store_id:
+        query = query.where(Movement.store_id == store_id)
+    if asset_id:
+        query = query.where(Movement.asset_id == asset_id)
+    if erp_status:
+        query = query.where(Movement.erp_status == erp_status)
+    since, until = _range(start, end)
+    if since:
+        query = query.where(Movement.occurred_at >= since)
+    if until:
+        query = query.where(Movement.occurred_at < until)
+    if q:
+        like = f"%{q.strip().upper()}%"
+        query = query.outerjoin(Asset, Movement.asset_id == Asset.id).where(or_(
+            func.upper(Movement.slip_no).like(like), func.upper(Asset.plate).like(like),
+            func.upper(Movement.reference).like(like), func.upper(Movement.dest_location_code).like(like)))
+    return query
+
+
+@router.get("/movements/{movement_id}")
+def movement_detail(movement_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    m = _get(db, Movement, movement_id, "Entry")
+    names = _names(db)
+    linked = db.scalars(select(Movement).where(Movement.corrects_id == m.id).order_by(Movement.occurred_at)).all()
+    return {
+        "movement": serialize.movement(m, names),
+        "asset": serialize.asset(m.asset) if m.asset else None,
+        "corrections": [serialize.correction(c) for c in db.scalars(select(CorrectionRequest).where(CorrectionRequest.movement_id == m.id))],
+        "adjustments": [serialize.movement(a, names) for a in linked],
+        "alerts": [serialize.alert(a) for a in db.scalars(select(Alert).where(Alert.movement_id == m.id))],
+        "bc_entries": [serialize.bc_entry(e) for e in db.scalars(select(BcEntry).where(BcEntry.movement_id == m.id))],
+    }
+
+
+@router.get("/movements/{movement_id}/photo")
+def movement_photo(movement_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    photo = _get(db, Photo, movement_id, "Photo")
+    path = Path(photo.path)
+    if not path.is_file():
+        raise HTTPException(404, "The photo file is missing on the server")
+    return FileResponse(path, media_type=photo.mime, headers={"Cache-Control": "private, max-age=86400"})
+
+
+class ErpLinkIn(BaseModel):
+    document_no: str = Field(default="", max_length=40)
+    not_needed: bool = False
+    note: str = Field(default="", max_length=200)
+
+
+@router.post("/movements/{movement_id}/erp")
+def set_erp(movement_id: str, body: ErpLinkIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Office marks a slip as posted (with the BC document number) or as not needed in BC."""
+    m = _get(db, Movement, movement_id, "Entry")
+    if body.not_needed:
+        m.erp_status, m.erp_linked_by = "not_needed", "manual"
+        m.revision = next_revision(db)
+        alerts.resolve_where(db, user.id, body.note or "Not needed in BC", rule="slip_unposted", movement_id=m.id)
+    elif body.document_no.strip():
+        bc.link_manually(db, m, body.document_no)
+    else:
+        raise HTTPException(400, "Enter the BC document number")
+    audit(db, user.id, "erp.linked", m.slip_no, body.document_no or "not needed")
+    db.commit()
+    return serialize.movement(m)
+
+
+# ---------------------------------------------------------------- ERP (Business Central)
+
+def _erp_status(db: Session) -> dict:
+    state = db.get(JobState, "bc")
+    pending = db.scalar(select(func.count()).select_from(Movement).where(
+        Movement.kind.in_(("issue", "receipt")), Movement.erp_status == "pending")) or 0
+    missing = db.scalar(select(func.count()).select_from(BcEntry).where(BcEntry.movement_id.is_(None))) or 0
+    return {"enabled": settings.bc_enabled, "go_live": settings.bc_go_live.isoformat() if settings.bc_go_live else None,
+            "last_run_at": serialize.dt_to_ms(state.last_run_at) if state and state.last_run_at else None,
+            "last_ok_at": serialize.dt_to_ms(state.last_ok_at) if state and state.last_ok_at else None,
+            "last_error": state.last_error if state else "", "waiting": pending, "missing_in_app": missing}
+
+
+@router.get("/erp")
+def erp_overview(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    names = _names(db)
+    waiting = db.scalars(select(Movement).where(Movement.kind.in_(("issue", "receipt")), Movement.erp_status == "pending")
+                         .order_by(Movement.occurred_at).limit(200)).all()
+    posted = db.scalars(select(Movement).where(Movement.erp_status == "posted")
+                        .order_by(Movement.erp_posted_at.desc()).limit(100)).all()
+    missing = db.scalars(select(BcEntry).where(BcEntry.movement_id.is_(None)).order_by(BcEntry.entry_no.desc()).limit(200)).all()
+    return {"status": _erp_status(db), "waiting": [serialize.movement(m, names) for m in waiting],
+            "posted": [serialize.movement(m, names) for m in posted], "missing_in_app": [serialize.bc_entry(e) for e in missing]}
+
+
+@router.post("/erp/sync")
+def erp_sync(user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    result = bc.run_sync(db)
+    alerts.run_periodic(db)
+    db.commit()
+    return {**result, "status": _erp_status(db)}
+
+
+class BcLinkIn(BaseModel):
+    movement_id: str
+
+
+@router.post("/erp/entries/{entry_no}/link")
+def link_bc_entry(entry_no: int, body: BcLinkIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    entry = _get(db, BcEntry, entry_no, "BC entry")
+    m = _get(db, Movement, body.movement_id, "Entry")
+    m.erp_status, m.erp_document_no, m.erp_entry_no, m.erp_linked_by = "posted", entry.document_no, entry.entry_no, "manual"
+    m.erp_posted_at = datetime.now(timezone.utc)
+    m.revision = next_revision(db)
+    entry.movement_id, entry.match = m.id, "manual"
+    alerts.resolve_where(db, user.id, f"Linked to slip {m.slip_no}", rule="bc_missing_slip", bc_entry_no=entry.entry_no)
+    alerts.resolve_where(db, user.id, f"Linked to {entry.document_no}", rule="slip_unposted", movement_id=m.id)
+    audit(db, user.id, "erp.entry_linked", str(entry_no), m.slip_no)
+    db.commit()
+    return {"entry": serialize.bc_entry(entry), "movement": serialize.movement(m)}
+
+
+# ---------------------------------------------------------------- assets
+
+class AssetIn(BaseModel):
+    kind: str = Field(pattern="^(vehicle|machine)$")
+    plate: str = Field(min_length=2, max_length=40)
+    asset_type: str = Field(default="", max_length=60)
+    ownership: str = Field(default="company", pattern="^(company|rented)$")
+    rental_supplier: str = Field(default="", max_length=120)
+    tank_litres: float | None = Field(default=None, ge=0, le=20000)
+    home_location_code: str | None = Field(default=None, max_length=20)
+
+
+class AssetPatch(BaseModel):
+    plate: str | None = Field(default=None, min_length=2, max_length=40)
+    asset_type: str | None = Field(default=None, max_length=60)
+    ownership: str | None = Field(default=None, pattern="^(company|rented)$")
+    rental_supplier: str | None = Field(default=None, max_length=120)
+    tank_litres: float | None = Field(default=None, ge=0, le=20000)
+    home_location_code: str | None = Field(default=None, max_length=20)
+    active: bool | None = None
+
+
+@router.get("/assets")
+def list_assets(q: str | None = Query(default=None, max_length=40), kind: str | None = None, active: bool | None = None,
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(Asset)
+    if q:
+        like = f"%{q.strip().upper()}%"
+        query = query.where(or_(Asset.plate.like(like), Asset.code.like(like), Asset.plate_digits.like(f"%{q.strip()}%")))
+    if kind:
+        query = query.where(Asset.kind == kind)
+    if active is not None:
+        query = query.where(Asset.active.is_(active))
+    rows = db.scalars(query.order_by(Asset.plate).limit(1000)).all()
+    since = datetime.now(timezone.utc) - timedelta(days=30)
+    totals = dict(db.execute(select(Movement.asset_id, func.sum(Movement.asset_delta_ml)).where(
+        Movement.asset_id.is_not(None), Movement.occurred_at >= since).group_by(Movement.asset_id)).all())
+    return [{**serialize.asset(a), "last_30_days_ml": totals.get(a.id, 0) or 0} for a in rows]
+
+
+def _check_plate(db: Session, plate: str, asset_id: str | None = None) -> str:
+    plate = normalise_plate(plate)
+    other = db.scalar(select(Asset).where(Asset.plate == plate))
+    if other is not None and other.id != asset_id:
+        raise HTTPException(400, f"{plate} is already registered as {other.code}")
+    return plate
+
+
+@router.post("/assets")
+def create_asset(body: AssetIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    plate = _check_plate(db, body.plate)
+    a = Asset(code=new_asset_code(db, body.kind), kind=body.kind, plate=plate, plate_digits=plate_digits(plate),
+              asset_type=body.asset_type.strip() or body.kind.title(), ownership=body.ownership,
+              rental_supplier=body.rental_supplier.strip() if body.ownership == "rented" else "",
+              tank_ml=_ml(body.tank_litres), home_location_code=(body.home_location_code or None))
+    db.add(a)
+    touch(db, a)
+    audit(db, user.id, "asset.created", a.code, plate)
+    db.commit()
+    return serialize.asset(a)
+
+
+@router.patch("/assets/{asset_id}")
+def update_asset(asset_id: str, body: AssetPatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    a = _get(db, Asset, asset_id, "Vehicle or machine")
+    changes = body.model_dump(exclude_unset=True)
+    if "plate" in changes:
+        a.plate = _check_plate(db, body.plate, a.id)
+        a.plate_digits = plate_digits(a.plate)
+    for name in ("asset_type", "ownership", "rental_supplier", "home_location_code", "active"):
+        if name in changes:
+            setattr(a, name, changes[name])
+    if "tank_litres" in changes:
+        a.tank_ml = _ml(body.tank_litres)
+    if a.ownership == "company":
+        a.rental_supplier = ""
+    touch(db, a)
+    audit(db, user.id, "asset.updated", a.code, ", ".join(changes))
+    db.commit()
+    return serialize.asset(a)
+
+
+@router.post("/assets/import")
+async def import_assets(file: UploadFile = File(...), user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    content = await file.read(MAX_IMPORT + 1)
+    if len(content) > MAX_IMPORT:
+        raise HTTPException(400, "The file is larger than 5 MB")
+    name = file.filename or "upload.xlsx"
+    if not name.lower().endswith((".xlsx", ".csv")):
+        raise HTTPException(400, "Upload an Excel (.xlsx) or CSV file")
+    try:
+        result = excel.import_assets(db, name, content)
+    except (ValueError, KeyError) as error:
+        db.rollback()
+        raise HTTPException(400, str(error)) from error
+    except Exception as error:  # a damaged or unexpected file
+        db.rollback()
+        raise HTTPException(400, "This file could not be read. Save it again as .xlsx and retry.") from error
+    audit(db, user.id, "asset.imported", name, f"{result['created']} new, {result['updated']} updated")
+    db.commit()
+    return result
+
+
+@router.get("/assets/template.xlsx")
+def asset_template(user: User = Depends(current_user)):
+    return Response(excel.template(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="asset-fuel-vehicles-template.xlsx"'})
+
+
+@router.get("/assets/{asset_id}/history")
+def asset_history(asset_id: str, start: date | None = None, end: date | None = None,
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    a = _get(db, Asset, asset_id, "Vehicle or machine")
+    query = select(Movement).where(Movement.asset_id == a.id)
+    since, until = _range(start, end)
+    if since:
+        query = query.where(Movement.occurred_at >= since)
+    if until:
+        query = query.where(Movement.occurred_at < until)
+    rows = db.scalars(query.order_by(Movement.occurred_at.desc()).limit(500)).all()
+    names = _names(db)
+    return {"asset": serialize.asset(a), "total_ml": sum(m.asset_delta_ml for m in rows),
+            "from_stores_ml": sum(m.asset_delta_ml for m in rows if m.kind == "issue"),
+            "outside_ml": sum(m.asset_delta_ml for m in rows if m.kind == "outside"),
+            "movements": [serialize.movement(m, names) for m in rows]}
+
+
+class LabelsIn(BaseModel):
+    asset_ids: list[str] = Field(default_factory=list, max_length=500)
+    unprinted_only: bool = False
+
+
+@router.post("/assets/labels.pdf")
+def asset_labels(body: LabelsIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    if body.unprinted_only:
+        rows = db.scalars(select(Asset).where(Asset.active.is_(True), Asset.label_printed_at.is_(None)).order_by(Asset.plate)).all()
+    else:
+        rows = db.scalars(select(Asset).where(Asset.id.in_(body.asset_ids)).order_by(Asset.plate)).all()
+    if not rows:
+        raise HTTPException(400, "Choose at least one vehicle or machine")
+    pdf = labels.label_sheet(list(rows))
+    now = datetime.now(timezone.utc)
+    for a in rows:
+        a.label_printed_at, a.label_printed_by = now, user.name
+        touch(db, a)
+    audit(db, user.id, "asset.labels_printed", f"{len(rows)} labels")
+    db.commit()
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="asset-fuel-labels-{excel.stamp()}.pdf"'})
+
+
+# ---------------------------------------------------------------- locations, stations
+
+class LocationIn(BaseModel):
+    code: str = Field(min_length=2, max_length=20, pattern=r"^[A-Za-z0-9_\-]+$")
+    name: str = Field(min_length=1, max_length=120)
+    receives_barrels: bool = True
+
+
+class LocationPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    active: bool | None = None
+    receives_barrels: bool | None = None
+
+
+@router.get("/locations")
+def list_locations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return [serialize.location(l) for l in db.scalars(select(Location).order_by(Location.code))]
+
+
+@router.post("/locations")
+def create_location(body: LocationIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    code = body.code.upper()
+    if db.get(Location, code):
+        raise HTTPException(400, f"Location {code} already exists")
+    l = Location(code=code, name=body.name.strip(), receives_barrels=body.receives_barrels)
+    db.add(l)
+    touch(db, l)
+    audit(db, user.id, "location.created", code)
+    db.commit()
+    return serialize.location(l)
+
+
+@router.patch("/locations/{code}")
+def update_location(code: str, body: LocationPatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    l = _get(db, Location, code.upper(), "Location")
+    for name, value in body.model_dump(exclude_unset=True).items():
+        setattr(l, name, value)
+    touch(db, l)
+    audit(db, user.id, "location.updated", l.code)
+    db.commit()
+    return serialize.location(l)
+
+
+class StationIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    branch: str = Field(default="", max_length=120)
+    bc_vendor_no: str = Field(default="", max_length=30)
+    active: bool = True
+
+
+@router.get("/stations")
+def list_stations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return [serialize.station(s) for s in db.scalars(select(Station).order_by(Station.name))]
+
+
+@router.post("/stations")
+def create_station(body: StationIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    s = Station(**body.model_dump())
+    db.add(s)
+    touch(db, s)
+    audit(db, user.id, "station.created", s.name)
+    db.commit()
+    return serialize.station(s)
+
+
+@router.patch("/stations/{station_id}")
+def update_station(station_id: str, body: StationIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    s = _get(db, Station, station_id, "Station")
+    for name, value in body.model_dump().items():
+        setattr(s, name, value)
+    touch(db, s)
+    audit(db, user.id, "station.updated", s.name)
+    db.commit()
+    return serialize.station(s)
+
+
+# ---------------------------------------------------------------- stores and tablets
+
+class StoreIn(BaseModel):
+    code: str = Field(min_length=2, max_length=20, pattern=r"^[A-Za-z0-9_\-]+$")
+    name: str = Field(min_length=1, max_length=120)
+    location_code: str
+    bc_location_code: str | None = Field(default=None, max_length=20)
+    fuel: str = Field(default="Diesel", max_length=40)
+    capacity_litres: float | None = Field(default=None, ge=0, le=500000)
+    opening_litres: float = Field(default=0, ge=0, le=500000)
+    opening_date: date | None = None  # stock as at the start of this day; default now
+
+
+class StorePatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    bc_location_code: str | None = Field(default=None, max_length=20)
+    capacity_litres: float | None = Field(default=None, ge=0, le=500000)
+    active: bool | None = None
+
+
+@router.get("/stores")
+def list_stores(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    out = []
+    for s in db.scalars(select(Store).order_by(Store.code)):
+        devices = db.scalars(select(Device).where(Device.store_id == s.id).order_by(Device.letter)).all()
+        out.append({**serialize.store(s, store_stock_ml(db, s.id)),
+                    "devices": [{"id": d.id, "name": d.name, "letter": d.letter, "active": d.active,
+                                 "last_seen_at": serialize.dt_to_ms(d.last_seen_at) if d.last_seen_at else None}
+                                for d in devices]})
+    return out
+
+
+@router.post("/stores")
+def create_store(body: StoreIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    code = body.code.upper()
+    if db.scalar(select(Store.id).where(Store.code == code)):
+        raise HTTPException(400, f"Store {code} already exists")
+    _get(db, Location, body.location_code.upper(), "Location")
+    s = Store(code=code, name=body.name.strip(), location_code=body.location_code.upper(),
+              bc_location_code=(body.bc_location_code or code).upper(), fuel=body.fuel,
+              capacity_ml=_ml(body.capacity_litres))
+    db.add(s)
+    touch(db, s)
+    db.flush()
+    opening = _ml(body.opening_litres) or 0
+    if opening:
+        db.add(Movement(id=uuid.uuid4().hex, revision=next_revision(db), kind="opening", slip_no=f"OPN-{code}",
+                        store_id=s.id, litres_ml=opening, store_delta_ml=opening, recorded_by=user.id,
+                        occurred_at=_local_day_start(body.opening_date) if body.opening_date else datetime.now(timezone.utc),
+                        erp_status="not_needed",
+                        note="Opening stock", content_hash=content_hash({"opening": code, "ml": opening})))
+    audit(db, user.id, "store.created", code, f"opening {litres(opening)} L")
+    db.commit()
+    return serialize.store(s, store_stock_ml(db, s.id))
+
+
+@router.patch("/stores/{store_id}")
+def update_store(store_id: str, body: StorePatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    s = _get(db, Store, store_id, "Store")
+    changes = body.model_dump(exclude_unset=True)
+    for name in ("name", "active"):
+        if name in changes:
+            setattr(s, name, changes[name])
+    if "bc_location_code" in changes:
+        s.bc_location_code = (body.bc_location_code or s.code).upper()
+    if "capacity_litres" in changes:
+        s.capacity_ml = _ml(body.capacity_litres)
+    touch(db, s)
+    audit(db, user.id, "store.updated", s.code, ", ".join(changes))
+    db.commit()
+    return serialize.store(s, store_stock_ml(db, s.id))
+
+
+@router.post("/stores/{store_id}/enroll-code")
+def enroll_code(store_id: str, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """A one-time code, valid 24 hours, typed once on a new tablet."""
+    s = _get(db, Store, store_id, "Store")
+    code = new_enroll_code()
+    expires = datetime.now(timezone.utc) + timedelta(hours=24)
+    db.add(EnrollCode(code_hash=token_hash(code), store_id=s.id, expires_at=expires, created_by=user.id))
+    audit(db, user.id, "device.code_created", s.code)
+    db.commit()
+    return {"code": code, "store_code": s.code, "expires_at": serialize.dt_to_ms(expires)}
+
+
+class DevicePatch(BaseModel):
+    active: bool | None = None
+    name: str | None = Field(default=None, max_length=80)
+
+
+@router.patch("/devices/{device_id}")
+def update_device(device_id: str, body: DevicePatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    d = _get(db, Device, device_id, "Tablet")
+    for name, value in body.model_dump(exclude_unset=True).items():
+        setattr(d, name, value)
+    audit(db, user.id, "device.updated", d.id, f"active={d.active}")
+    db.commit()
+    return {"id": d.id, "name": d.name, "letter": d.letter, "active": d.active}
+
+
+# ---------------------------------------------------------------- people
+
+class UserIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    role: str = Field(pattern="^(admin|office|storekeeper)$")
+    username: str | None = Field(default=None, max_length=80)
+    email: str | None = Field(default=None, max_length=200)
+    password: str | None = Field(default=None, max_length=200)
+    pin: str | None = Field(default=None, max_length=6)
+    store_id: str | None = None
+    notify_email: bool = True
+
+
+class UserPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=200)
+    password: str | None = Field(default=None, max_length=200)
+    pin: str | None = Field(default=None, max_length=6)
+    store_id: str | None = None
+    active: bool | None = None
+    notify_email: bool | None = None
+
+
+def _apply_secrets(u: User, password: str | None, pin: str | None) -> None:
+    try:
+        if password:
+            validate_password(password)
+            u.password_hash = hash_secret(password)
+        if pin:
+            u.pin_hash = hash_pin(pin)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@router.get("/users")
+def list_users(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return [serialize.user(u) for u in db.scalars(select(User).order_by(User.role, User.name))]
+
+
+@router.post("/users")
+def create_user(body: UserIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    u = User(name=body.name.strip(), role=body.role, email=(body.email or None), notify_email=body.notify_email)
+    if body.role == "storekeeper":
+        if not body.pin:
+            raise HTTPException(400, "Give the storekeeper a 4 to 6 digit PIN")
+        if body.store_id:
+            _get(db, Store, body.store_id, "Store")
+        u.store_id = body.store_id
+    else:
+        username = (body.username or "").strip().lower()
+        if not username or not body.password:
+            raise HTTPException(400, "Admin and office accounts need a user name and a password")
+        if db.scalar(select(User.id).where(User.username == username)):
+            raise HTTPException(400, f"User name {username} is taken")
+        u.username = username
+    _apply_secrets(u, body.password if body.role != "storekeeper" else None, body.pin if body.role == "storekeeper" else None)
+    db.add(u)
+    touch(db, u)
+    audit(db, user.id, "user.created", u.name, u.role)
+    db.commit()
+    return serialize.user(u)
+
+
+@router.patch("/users/{user_id}")
+def update_user(user_id: str, body: UserPatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    u = _get(db, User, user_id, "Person")
+    changes = body.model_dump(exclude_unset=True)
+    if u.id == user.id and changes.get("active") is False:
+        raise HTTPException(400, "You cannot switch off your own account")
+    for name in ("name", "email", "active", "notify_email"):
+        if name in changes:
+            setattr(u, name, changes[name])
+    if "store_id" in changes and u.role == "storekeeper":
+        if body.store_id:
+            _get(db, Store, body.store_id, "Store")
+        u.store_id = body.store_id
+    _apply_secrets(u, body.password if u.role != "storekeeper" else None, body.pin if u.role == "storekeeper" else None)
+    touch(db, u)
+    audit(db, user.id, "user.updated", u.name, ", ".join(k if k not in ("password", "pin") else f"new {k}" for k in changes))
+    db.commit()
+    return serialize.user(u)
+
+
+# ---------------------------------------------------------------- alerts
+
+@router.get("/alerts")
+def list_alerts(status: str = "open", severity: str | None = None, rule: str | None = None,
+                limit: int = Query(default=100, le=500), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(Alert)
+    if status != "all":
+        query = query.where(Alert.status == status)
+    if severity:
+        query = query.where(Alert.severity == severity)
+    if rule:
+        query = query.where(Alert.rule == rule)
+    rank = {"high": 0, "medium": 1, "low": 2}
+    rows = sorted(db.scalars(query.order_by(Alert.created_at.desc()).limit(limit)).all(),
+                  key=lambda a: (a.status != "open", rank.get(a.severity, 3)))
+    return {"rules": alerts.RULES, "items": [serialize.alert(a) for a in rows]}
+
+
+class ResolveIn(BaseModel):
+    note: str = Field(min_length=2, max_length=250)
+
+
+@router.post("/alerts/{alert_id}/resolve")
+def resolve_alert(alert_id: str, body: ResolveIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    a = _get(db, Alert, alert_id, "Alert")
+    alerts.resolve(db, a, user.id, body.note)
+    audit(db, user.id, "alert.resolved", a.rule, body.note)
+    db.commit()
+    return serialize.alert(a)
+
+
+# ---------------------------------------------------------------- stock counts
+
+@router.get("/counts")
+def list_counts(status: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(StockCount)
+    if status:
+        query = query.where(StockCount.status == status)
+    rows = db.scalars(query.order_by(StockCount.occurred_at.desc()).limit(200)).all()
+    out = []
+    for c in rows:
+        data = serialize.count(c)
+        data["server_stock_ml"] = _stock_at(db, c.store_id, c.occurred_at)
+        out.append(data)
+    return out
+
+
+def _stock_at(db: Session, store_id: str, when: datetime) -> int:
+    return db.scalar(select(func.coalesce(func.sum(Movement.store_delta_ml), 0)).where(
+        Movement.store_id == store_id, Movement.occurred_at <= when)) or 0
+
+
+class DecisionIn(BaseModel):
+    reason: str = Field(min_length=2, max_length=250)
+
+
+@router.post("/counts/{count_id}/approve")
+def approve_count(count_id: str, body: DecisionIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Accept the counted litres: one adjustment brings the store to the count, as of the count time."""
+    c = _get(db, StockCount, count_id, "Stock count")
+    if c.status not in ("open", "recount"):
+        raise HTTPException(400, "This count is already decided")
+    difference = c.counted_ml - _stock_at(db, c.store_id, c.occurred_at)
+    if difference:
+        adj = make_adjustment(db, store_id=c.store_id, asset_id=None, store_delta_ml=difference, asset_delta_ml=0,
+                              note=f"Count {c.slip_no} approved: {body.reason}", user_id=user.id)
+        db.flush()
+        c.adjustment_id = adj.id
+    c.status, c.decided_by, c.decided_at, c.decision_reason = "approved", user.id, datetime.now(timezone.utc), body.reason
+    c.revision = next_revision(db)
+    alerts.resolve_where(db, user.id, f"Count approved: {body.reason}", count_id=c.id)
+    audit(db, user.id, "count.approved", c.slip_no, f"adjustment {litres(difference)} L")
+    db.commit()
+    return {**serialize.count(c), "adjustment_ml": difference}
+
+
+@router.post("/counts/{count_id}/recount")
+def recount(count_id: str, body: DecisionIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    c = _get(db, StockCount, count_id, "Stock count")
+    if c.status != "open":
+        raise HTTPException(400, "This count is already decided")
+    c.status, c.decided_by, c.decided_at, c.decision_reason = "recount", user.id, datetime.now(timezone.utc), body.reason
+    c.revision = next_revision(db)
+    alerts.resolve_where(db, user.id, f"Recount asked: {body.reason}", count_id=c.id)
+    audit(db, user.id, "count.recount", c.slip_no, body.reason)
+    db.commit()
+    return serialize.count(c)
+
+
+# ---------------------------------------------------------------- corrections
+
+@router.get("/corrections")
+def list_corrections(status: str | None = "open", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(CorrectionRequest)
+    if status and status != "all":
+        query = query.where(CorrectionRequest.status == status)
+    names = _names(db)
+    rows = db.scalars(query.order_by(CorrectionRequest.requested_at.desc()).limit(200)).all()
+    return [{**serialize.correction(c), "requested_by_name": names.get(c.requested_by or ""),
+             "movement": serialize.movement(c.movement, names)} for c in rows]
+
+
+def _effective_ml(db: Session, m: Movement) -> int:
+    latest = db.scalar(select(CorrectionRequest).where(CorrectionRequest.movement_id == m.id,
+                                                       CorrectionRequest.status == "approved")
+                       .order_by(CorrectionRequest.decided_at.desc()).limit(1))
+    return latest.proposed_ml if latest else m.litres_ml
+
+
+@router.post("/corrections/{correction_id}/approve")
+def approve_correction(correction_id: str, body: DecisionIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    cr = _get(db, CorrectionRequest, correction_id, "Correction")
+    if cr.status != "open":
+        raise HTTPException(400, "This correction is already decided")
+    m = cr.movement
+    change = cr.proposed_ml - _effective_ml(db, m)
+    store_delta = {"receipt": change, "issue": -change}.get(m.kind, 0)
+    asset_delta = change if m.asset_id and m.kind in ("issue", "outside") else 0
+    if change:
+        adj = make_adjustment(db, store_id=m.store_id if store_delta else None, asset_id=m.asset_id if asset_delta else None,
+                              store_delta_ml=store_delta, asset_delta_ml=asset_delta,
+                              note=f"{m.slip_no} corrected to {litres(cr.proposed_ml)} L: {body.reason}",
+                              user_id=user.id, corrects_id=m.id)
+        db.flush()
+        cr.adjustment_id = adj.id
+    cr.status, cr.decided_by, cr.decided_at, cr.decision_note = "approved", user.id, datetime.now(timezone.utc), body.reason
+    cr.revision = next_revision(db)
+    alerts.resolve_where(db, user.id, f"Approved: {body.reason}", correction_id=cr.id)
+    audit(db, user.id, "correction.approved", m.slip_no, f"{litres(change)} L")
+    db.commit()
+    return {**serialize.correction(cr), "change_ml": change}
+
+
+@router.post("/corrections/{correction_id}/reject")
+def reject_correction(correction_id: str, body: DecisionIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    cr = _get(db, CorrectionRequest, correction_id, "Correction")
+    if cr.status != "open":
+        raise HTTPException(400, "This correction is already decided")
+    cr.status, cr.decided_by, cr.decided_at, cr.decision_note = "rejected", user.id, datetime.now(timezone.utc), body.reason
+    cr.revision = next_revision(db)
+    alerts.resolve_where(db, user.id, f"Rejected: {body.reason}", correction_id=cr.id)
+    audit(db, user.id, "correction.rejected", cr.movement.slip_no, body.reason)
+    db.commit()
+    return serialize.correction(cr)
+
+
+# ---------------------------------------------------------------- settings
+
+@router.get("/settings")
+def get_settings(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {"values": all_settings(db), "defaults": DEFAULT_SETTINGS,
+            "email_enabled": settings.email_enabled, "bc_enabled": settings.bc_enabled}
+
+
+@router.put("/settings")
+def put_settings(body: dict[str, str], user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    unknown = [k for k in body if k not in DEFAULT_SETTINGS]
+    if unknown:
+        raise HTTPException(400, f"Unknown setting: {', '.join(unknown)}")
+    for key, value in body.items():
+        value = str(value).strip()[:250]
+        if key == "quick_litres":
+            parts = [p.strip() for p in value.split(",") if p.strip()]
+            if not parts or len(parts) > 8 or not all(p.replace(".", "", 1).isdigit() for p in parts):
+                raise HTTPException(400, "Quick litres: up to 8 numbers separated by commas")
+            value = ",".join(parts)
+        else:
+            try:
+                if float(value) < 0:
+                    raise ValueError
+            except ValueError as error:
+                raise HTTPException(400, f"{key} must be a number of 0 or more") from error
+        row = db.get(Setting, key) or Setting(key=key, value=value)
+        row.value = value
+        db.add(row)
+    audit(db, user.id, "settings.changed", ", ".join(body))
+    db.commit()
+    return {"values": all_settings(db)}
+
+
+# ---------------------------------------------------------------- reports
+
+@router.get("/reports/consumption")
+def consumption(start: date, end: date, group: str = Query(default="asset", pattern="^(asset|store|site|day)$"),
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    since, until = _range(start, end)
+    rows = db.scalars(select(Movement).where(Movement.kind.in_(("issue", "outside")), Movement.occurred_at >= since,
+                                             Movement.occurred_at < until)).all()
+    totals: dict[str, dict] = {}
+    for m in rows:
+        if group == "asset":
+            if not m.asset:
+                continue
+            key, label = m.asset.id, m.asset.plate
+            extra = {"kind": m.asset.kind, "ownership": m.asset.ownership, "rental_supplier": m.asset.rental_supplier}
+        elif group == "store":
+            if m.kind != "issue":
+                continue
+            key, label, extra = m.store_id, m.store.code if m.store else "?", {}
+        elif group == "site":
+            if m.dest_type != "site":
+                continue
+            key, label, extra = m.dest_location_code, m.dest_location_code, {}
+        else:
+            day = m.occurred_at.astimezone(settings.timezone).date().isoformat()
+            key, label, extra = day, day, {}
+        row = totals.setdefault(key, {"key": key, "label": label, "from_stores_ml": 0, "outside_ml": 0, "fills": 0, **extra})
+        row["from_stores_ml" if m.kind == "issue" else "outside_ml"] += m.litres_ml
+        row["fills"] += 1
+    items = sorted(totals.values(), key=lambda r: -(r["from_stores_ml"] + r["outside_ml"]))
+    return {"start": start.isoformat(), "end": end.isoformat(), "group": group, "items": items}
+
+
+@router.get("/reports/movements.xlsx")
+def export_movements(start: date, end: date, store_id: str | None = None, kind: str | None = None,
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = _movement_query(kind, store_id, None, None, start, end, None)
+    rows = db.scalars(query.order_by(Movement.occurred_at).limit(50_000)).all()
+    audit(db, user.id, "report.exported", f"{start} to {end}", f"{len(rows)} rows")
+    db.commit()
+    return Response(excel.export_movements(list(rows)),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="asset-fuel-{start}-to-{end}.xlsx"'})
+
+
+@router.get("/audit")
+def audit_log(limit: int = Query(default=100, le=500), user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    names = _names(db)
+    rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)).all()
+    return [{"at": serialize.dt_to_ms(r.at), "user": names.get(r.user_id or "", ""), "action": r.action,
+             "subject": r.subject, "detail": r.detail} for r in rows]
