@@ -12,7 +12,7 @@ import org.json.JSONObject
  * machines, sites, stations and storekeepers, this store's slips, and an outbox of
  * entries not yet on the server. Nothing saved here is ever edited by the storekeeper.
  */
-class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 1) {
+class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -30,6 +30,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             scan_method TEXT NOT NULL, plate_mismatch INTEGER NOT NULL, recorded_by TEXT, recorded_by_name TEXT,
             occurred_at INTEGER NOT NULL, erp_status TEXT NOT NULL, has_photo INTEGER NOT NULL, pending INTEGER NOT NULL,
             upload_error TEXT, photo_path TEXT, photo_pending INTEGER NOT NULL DEFAULT 0)""")
+        addSignoffColumns(db)
         db.execSQL("CREATE INDEX movement_time ON movement(occurred_at)")
         db.execSQL("""CREATE TABLE stock_count(id TEXT PRIMARY KEY, slip_no TEXT NOT NULL, expected_ml INTEGER NOT NULL,
             counted_ml INTEGER NOT NULL, status TEXT NOT NULL, occurred_at INTEGER NOT NULL, pending INTEGER NOT NULL)""")
@@ -38,7 +39,16 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         db.execSQL("CREATE TABLE outbox(id TEXT PRIMARY KEY, type TEXT NOT NULL, json TEXT NOT NULL, created_at INTEGER NOT NULL)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) addSignoffColumns(db)
+    }
+
+    /** Version 2: who signed the slip, as on the paper Goods Issued Note. */
+    private fun addSignoffColumns(db: SQLiteDatabase) {
+        for (column in listOf("requested_by_name", "requested_by_title", "certified_by_name", "certified_by_title", "signed_roles")) {
+            db.execSQL("ALTER TABLE movement ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
+        }
+    }
 
     // ---------------------------------------------------------------- settings
 
@@ -180,6 +190,9 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             put("occurred_at", m.getLong("occurred_at")); put("erp_status", m.optString("erp_status", "pending"))
             put("has_photo", if (m.optBoolean("has_photo")) 1 else 0); put("pending", 0); putNull("upload_error")
             put("photo_path", photo.first); put("photo_pending", photo.second)
+            put("requested_by_name", m.optString("requested_by_name")); put("requested_by_title", m.optString("requested_by_title"))
+            put("certified_by_name", m.optString("certified_by_name")); put("certified_by_title", m.optString("certified_by_title"))
+            put("signed_roles", m.optJSONArray("signatures")?.let { a -> (0 until a.length()).joinToString(",") { a.getString(it) } } ?: "")
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
@@ -224,6 +237,8 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         c.str("reference") ?: "", c.str("reading") ?: "", c.str("note") ?: "", c.str("scan_method") ?: "", c.flag("plate_mismatch"),
         c.str("recorded_by"), c.str("recorded_by_name"), c.long("occurred_at") ?: 0, c.str("erp_status") ?: "pending",
         c.flag("has_photo"), (c.long("pending") ?: 0).toInt(), c.str("upload_error"), c.str("photo_path"), c.flag("photo_pending"),
+        c.str("requested_by_name") ?: "", c.str("requested_by_title") ?: "", c.str("certified_by_name") ?: "",
+        c.str("certified_by_title") ?: "", c.str("signed_roles") ?: "",
     )
 
     fun movements(limit: Int = 200): List<Movement> =
@@ -236,6 +251,13 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
 
     /** The last fill of this asset from this tablet's records, for the "found" card. */
     fun lastFill(assetId: String): Movement? = assetMovements(assetId).firstOrNull { it.kind == "issue" || it.kind == "outside" }
+
+    /** Names typed on earlier slips, newest first, so the storekeeper can tap one instead of typing. */
+    fun recentSignerNames(assetId: String?, limit: Int = 4): List<String> {
+        val (where, args) = if (assetId != null) "asset_id=? AND " to arrayOf(assetId) else "" to emptyArray<String>()
+        return query("SELECT requested_by_name FROM movement WHERE $where requested_by_name<>'' " +
+            "GROUP BY requested_by_name ORDER BY max(occurred_at) DESC LIMIT $limit", args) { it.getString(0) }
+    }
 
     /** Store litres not yet counted by the server: entries still waiting to upload. */
     fun pendingStoreDeltaMl(): Long = readableDatabase.rawQuery("SELECT coalesce(sum(store_delta_ml),0) FROM movement WHERE pending=1", null)
@@ -267,6 +289,8 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                 put("scan_method", m.scanMethod); put("plate_mismatch", if (m.plateMismatch) 1 else 0); put("recorded_by", m.recordedBy)
                 put("recorded_by_name", m.recordedByName); put("occurred_at", m.occurredAt); put("erp_status", m.erpStatus)
                 put("has_photo", 0); put("pending", 1); put("photo_path", m.photoPath); put("photo_pending", if (m.photoPath != null) 1 else 0)
+                put("requested_by_name", m.requestedByName); put("requested_by_title", m.requestedByTitle)
+                put("certified_by_name", m.certifiedByName); put("certified_by_title", m.certifiedByTitle); put("signed_roles", m.signedRoles)
             })
             outbox(db, m.id, "movement", upload)
             db.setTransactionSuccessful()

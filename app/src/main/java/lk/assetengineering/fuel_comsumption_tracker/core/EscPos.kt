@@ -37,6 +37,28 @@ class EscPos(private val columns: Int = 48) {
 
     fun rule() = line("-".repeat(columns))
 
+    /** Text in fixed-width columns, e.g. the Item / Unit / Qty row. Widths are in characters. */
+    fun row(cells: List<String>, widths: List<Int>) = line(cells.zip(widths).joinToString("") { (text, width) ->
+        text.take(width - 1).padEnd(width)
+    }.trimEnd())
+
+    /**
+     * A black-and-white picture (GS v 0). [bits] holds one bit per dot, 1 = black, rows of
+     * (width + 7) / 8 bytes. Sent in bands so printers with small buffers keep up.
+     */
+    fun raster(width: Int, height: Int, bits: ByteArray) = apply {
+        val rowBytes = (width + 7) / 8
+        require(bits.size >= rowBytes * height) { "Not enough picture data" }
+        var y = 0
+        while (y < height) {
+            val band = minOf(128, height - y)
+            out.write(byteArrayOf(0x1D, 0x76, 0x30, 0x00, (rowBytes and 0xFF).toByte(), (rowBytes shr 8).toByte(),
+                (band and 0xFF).toByte(), (band shr 8).toByte()))
+            out.write(bits, y * rowBytes, band * rowBytes)
+            y += band
+        }
+    }
+
     fun feed(lines: Int) = apply { repeat(lines) { out.write(0x0A) } }
 
     fun cut() = apply { out.write(byteArrayOf(0x1D, 0x56, 0x42, 0x00)) }

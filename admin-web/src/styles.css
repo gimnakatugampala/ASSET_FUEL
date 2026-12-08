@@ -109,3 +109,7 @@ a { color: var(--green); }
 .err { color: var(--red-ink); font-size: 14px; }
 .bar { height: 8px; border-radius: 4px; background: #ebe6db; overflow: hidden; margin-top: 8px; }
 .bar i { display: block; height: 100%; background: var(--green); }
+.signatures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 8px; }
+.signature { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.signature img, .signature .unsigned { width: 100%; aspect-ratio: 3 / 1; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+.signature .unsigned { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }

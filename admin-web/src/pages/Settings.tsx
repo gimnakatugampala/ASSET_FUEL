@@ -5,7 +5,13 @@ import { ErrorBanner, Field, Screen, toast, useAction, useLoad } from "../ui";
 
 interface SettingsData { values: Record<string, string>; defaults: Record<string, string>; email_enabled: boolean; bc_enabled: boolean }
 
+const TEXT = ["quick_litres", "slip_company_name", "slip_company_address"];
+
 const GROUPS: [string, [string, string, string][]][] = [
+  ["Printed slip", [
+    ["slip_company_name", "Company name at the top of the slip", ""],
+    ["slip_company_address", "Address line under it", ""],
+  ]],
   ["Giving fuel", [
     ["max_issue_l_vehicle", "Most litres for a vehicle with no tank size", "L"],
     ["max_issue_l_machine", "Most litres for a machine with no tank size", "L"],
@@ -39,11 +45,11 @@ export default function SettingsPage() {
   const changed = data ? Object.keys(values).filter((k) => values[k] !== data.values[k]) : [];
   const save = () => action.run(async () => {
     await put("/admin/settings", Object.fromEntries(changed.map((k) => [k, values[k]])));
-    toast("Saved. Tablets get the new quick buttons at their next sync.");
+    toast("Saved. Tablets get the change at their next sync.");
   });
   const admin = isAdmin();
   return (
-    <Screen title="Alert rules" back="/setup">
+    <Screen title="Rules and slip" back="/setup">
       <ErrorBanner error={error ?? action.error} />
       {data && (
         <>
@@ -53,7 +59,7 @@ export default function SettingsPage() {
               <b>{title}</b>
               {fields.map(([key, label, unit]) => (
                 <Field key={key} label={label} hint={`${unit}${values[key] !== data.defaults[key] ? ` · default ${data.defaults[key]}` : ""}`}>
-                  <input disabled={!admin} inputMode={key === "quick_litres" ? "text" : "decimal"} value={values[key] ?? ""} onChange={(e) => setValues({ ...values, [key]: e.target.value })} />
+                  <input disabled={!admin} inputMode={TEXT.includes(key) ? "text" : "decimal"} value={values[key] ?? ""} onChange={(e) => setValues({ ...values, [key]: e.target.value })} />
                 </Field>
               ))}
             </div>

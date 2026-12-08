@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -178,6 +178,13 @@ class Movement(Base):
     content_hash: Mapped[str] = mapped_column(String(64))
     duplicate_receipt: Mapped[bool] = mapped_column(Boolean, default=False)
     has_photo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The people on the paper note. "requested" is the driver (or whoever collects or delivers the fuel),
+    # "issued" is the storekeeper (recorded_by), "certified" is an optional supervisor.
+    requested_by_name: Mapped[str] = mapped_column(String(80), default="")
+    requested_by_title: Mapped[str] = mapped_column(String(40), default="")
+    certified_by_name: Mapped[str] = mapped_column(String(80), default="")
+    certified_by_title: Mapped[str] = mapped_column(String(40), default="")
+    signed_roles: Mapped[str] = mapped_column(String(40), default="")  # e.g. "requested,issued"
     # Business Central status. Linking changes status only, never litres.
     erp_status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | posted | not_needed
     erp_document_no: Mapped[str | None] = mapped_column(String(40))
@@ -252,6 +259,15 @@ class Photo(Base):
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(Integer)
     uploaded_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
+class Signature(Base):
+    """A signature drawn on the tablet when the slip was saved. Never changed afterwards."""
+    __tablename__ = "signature"
+    movement_id: Mapped[str] = mapped_column(ForeignKey("movement.id"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(12), primary_key=True)  # requested | issued | certified
+    png: Mapped[bytes] = mapped_column(LargeBinary)
+    sha256: Mapped[str] = mapped_column(String(64))
 
 
 class Alert(Base):

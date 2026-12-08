@@ -102,6 +102,7 @@ object Fuel {
         SimpleDateFormat(pattern, Locale.UK).apply { timeZone = ZONE }.format(Date(ms))
 
     fun time(ms: Long): String = format("HH:mm", ms)
+    fun date(ms: Long): String = format("dd/MM/yyyy", ms)
     fun dateTime(ms: Long): String = format("dd MMM yyyy, HH:mm", ms)
 
     /** "10:42" today, "Mon 10:42" this week, "23 Nov 10:42" before that. */

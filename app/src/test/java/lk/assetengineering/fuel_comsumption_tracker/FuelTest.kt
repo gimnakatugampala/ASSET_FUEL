@@ -88,4 +88,27 @@ class FuelTest {
         assertEquals("Litres" + " ".repeat(32 - 6 - 4) + "40 L\n", text)
         assertArrayEquals(byteArrayOf(0x1B, 0x40), bytes.copyOfRange(0, 2))
     }
+
+    @Test
+    fun escPosRowsLineUpInColumns() {
+        val bytes = EscPos(32).row(listOf("Item", "Unit", "Qty"), listOf(16, 6, 10)).bytes()
+        assertEquals("Item            Unit  Qty\n", String(bytes.copyOfRange(2, bytes.size), Charsets.US_ASCII))
+    }
+
+    /** A 10 x 200 dot picture goes out as GS v 0 in two bands (128 + 72 rows), 2 bytes per row. */
+    @Test
+    fun escPosRasterSendsBands() {
+        val bits = ByteArray(2 * 200) { 0x55 }
+        val bytes = EscPos(48).raster(10, 200, bits).bytes()
+        assertArrayEquals(byteArrayOf(0x1D, 0x76, 0x30, 0x00, 2, 0, 128.toByte(), 0), bytes.copyOfRange(2, 10))
+        val second = 2 + 8 + 2 * 128
+        assertArrayEquals(byteArrayOf(0x1D, 0x76, 0x30, 0x00, 2, 0, 72, 0), bytes.copyOfRange(second, second + 8))
+        assertEquals(2 + 8 + 256 + 8 + 144, bytes.size)
+    }
+
+    @Test
+    fun slipDatesUseColomboTime() {
+        // 2026-12-08 20:00 UTC is 9 December, 01:30 in Colombo.
+        assertEquals("09/12/2026", Fuel.date(1_796_760_000_000L))
+    }
 }

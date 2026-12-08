@@ -30,13 +30,19 @@ data class Movement(
     val scanMethod: String, val plateMismatch: Boolean, val recordedBy: String?, val recordedByName: String?,
     val occurredAt: Long, val erpStatus: String, val hasPhoto: Boolean, val pending: Int, val uploadError: String?,
     val photoPath: String?, val photoPending: Boolean,
+    // The sign-off boxes of the paper note. "Requested" is the driver, or whoever collects or delivers.
+    val requestedByName: String = "", val requestedByTitle: String = "",
+    val certifiedByName: String = "", val certifiedByTitle: String = "",
+    val signedRoles: String = "",
 ) {
+    fun signed(role: String): Boolean = role in signedRoles.split(",")
+
     val target: String
         get() = assetPlate ?: siteCode?.let { "Site $it" } ?: ""
     val title: String
         get() = when (kind) {
-            "issue" -> "FUEL ISSUE SLIP"
-            "receipt" -> "FUEL RECEIVED NOTE"
+            "issue" -> "GOODS ISSUED NOTE"
+            "receipt" -> "GOODS RECEIVED NOTE"
             "outside" -> "OUTSIDE STATION FUEL"
             "opening" -> "OPENING STOCK"
             else -> "STOCK ADJUSTMENT"
@@ -50,3 +56,18 @@ data class CountInfo(val id: String, val slipNo: String, val expectedMl: Long, v
 data class SyncState(
     val lastOkAt: Long = 0, val lastError: String = "", val waiting: Int = 0, val refused: Int = 0, val running: Boolean = false,
 )
+
+/** Signatures drawn on the tablet before a slip is saved (PNG bytes) and the names typed beside them. */
+class Signoff(
+    val requestedName: String, val requestedTitle: String, val requested: ByteArray?,
+    val issued: ByteArray?,
+    val certifiedName: String = "", val certifiedTitle: String = "", val certified: ByteArray? = null,
+) {
+    val images: Map<String, ByteArray>
+        get() = listOfNotNull(requested?.let { "requested" to it }, issued?.let { "issued" to it },
+            certified?.let { "certified" to it }).toMap()
+
+    companion object {
+        val NONE = Signoff("", "", null, null)
+    }
+}

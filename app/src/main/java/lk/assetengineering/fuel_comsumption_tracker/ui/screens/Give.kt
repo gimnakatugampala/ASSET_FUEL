@@ -46,6 +46,7 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.Keypad
 import lk.assetengineering.fuel_comsumption_tracker.ui.ListRow
 import lk.assetengineering.fuel_comsumption_tracker.ui.LitresPanel
 import lk.assetengineering.fuel_comsumption_tracker.ui.Nav
+import lk.assetengineering.fuel_comsumption_tracker.ui.Party
 import lk.assetengineering.fuel_comsumption_tracker.ui.OwnershipBadge
 import lk.assetengineering.fuel_comsumption_tracker.ui.PlainButton
 import lk.assetengineering.fuel_comsumption_tracker.ui.QuickLitres
@@ -196,7 +197,7 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
             if (asset != null && ml != null && limit != null && ml > limit) Banner("More than ${Fuel.litresWithUnit(limit)} for ${asset.plate}. Check the litres before saving.", Tone.Warn)
             else if (ml != null && ml > stock) Banner("More than the recorded stock (${Fuel.litresWithUnit(stock)}). Check the litres.", Tone.Warn)
             Spacer(Modifier.weight(1f))
-            GoldButton("Next: check and print", enabled = ml != null && ml > 0) {
+            GoldButton("Next: sign", enabled = ml != null && ml > 0) {
                 nav.go(Route.Confirm(target, method, ml!!, reading, note))
             }
         }, right = {
@@ -208,31 +209,19 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
 
 @Composable
 fun ConfirmScreen(tablet: Tablet, nav: Nav, r: Route.Confirm, sync: () -> Unit) {
-    val name = when (val t = r.target) { is Target.ToAsset -> t.asset.plate; is Target.ToSite -> "site ${t.site.code}" }
     val after = tablet.stockMl() - r.litresMl
-    var saving by remember { mutableStateOf(false) }
-    Screen("Check and confirm", onBack = { nav.back() }, onHome = { nav.home() }, context = "Give fuel") {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Give to $name", fontSize = 22.sp, color = AF.Muted)
-                        Text(Fuel.litresWithUnit(r.litresMl), fontSize = 96.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Stock after: ${Fuel.litresWithUnit(after)}", fontSize = 18.sp, color = if (after < 0) AF.RedInk else AF.Muted)
-                    }
-                }
-                GoldButton("Confirm and print", enabled = !saving) {
-                    saving = true
-                    val m = when (val t = r.target) {
-                        is Target.ToAsset -> tablet.giveToAsset(t.asset, r.litresMl, r.reading, r.method)
-                        is Target.ToSite -> tablet.giveToSite(t.site, r.litresMl, r.note)
-                    }
-                    sync()
-                    nav.finish(Route.Saved(m.id))
-                }
-                PlainButton("Go back and change litres") { nav.back() }
-            }
-        }
+    val details = listOfNotNull(
+        if (r.reading.isNotBlank()) "Reading ${r.reading}" else null,
+        if (r.note.isNotBlank()) r.note else null,
+        "Stock after: ${Fuel.litresWithUnit(after)}",
+    )
+    when (val t = r.target) {
+        is Target.ToAsset -> SignScreen(tablet, nav, "Give fuel", "Give to ${t.asset.plate}", r.litresMl, details,
+            Party.Driver, t.asset.id, "Storekeeper (issued by)",
+            { signoff -> tablet.giveToAsset(t.asset, r.litresMl, r.reading, r.method, signoff) }, sync)
+        is Target.ToSite -> SignScreen(tablet, nav, "Give fuel", "Give to site ${t.site.code}", r.litresMl, details,
+            Party.Collector, null, "Storekeeper (issued by)",
+            { signoff -> tablet.giveToSite(t.site, r.litresMl, r.note, signoff) }, sync)
     }
 }
 

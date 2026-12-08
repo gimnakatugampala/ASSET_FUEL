@@ -4,6 +4,8 @@ Newest first. "User" is the project owner (GIMNA).
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-08 | Slips are signed on the tablet before saving, like the paper Goods Issued Note: the driver (or whoever collects or delivers) and the storekeeper must sign; a supervisor can sign too. Names are optional and offered as tap-to-pick from earlier slips. Signatures are kept as PNG with the slip, never changed, shown in the admin app and printed on the slip | User asked; details by Claude |
+| 2026-12-08 | The printed slip follows the paper GIN layout: company header, No., Date, Project, Item/Unit/Qty, Remarks (vehicle and meter), Requested by / Issued by / Certified by, issued date and time, location, purpose. The header text is an admin setting | Claude |
 | 2026-12-08 | Tablet app rebuilt fully in Kotlin and Jetpack Compose; the old Java screens, ledger and sync were removed because the new server owns the ledger and the tablet only keeps an offline copy and an upload queue | Claude |
 | 2026-12-08 | Tablet needs Android 8.0 or newer (minSdk 26) and an HTTPS server address | Claude |
 | 2026-12-08 | Tablet text is English for the pilot; Sinhala is added once the wording is agreed (open question 4) | Claude |

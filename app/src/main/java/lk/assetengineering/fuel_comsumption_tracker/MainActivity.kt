@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import com.journeyapps.barcodescanner.ScanContract
@@ -44,6 +45,7 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.screens.ReceiveScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.SavedScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.SettingsScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.SignInScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.SignScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.SlipScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.SlipsScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AssetFuelTheme
@@ -63,6 +65,8 @@ fun App(tablet: Tablet) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val nav = remember { Nav() }
+    val screens = rememberSaveableStateHolder()
+    nav.onDrop = { key -> screens.removeState(key) }
 
     // Scanner, camera and permission launchers. Each keeps the callback of the screen that asked.
     val scanCallback = remember { arrayOfNulls<(String?) -> Unit>(1) }
@@ -113,11 +117,16 @@ fun App(tablet: Tablet) {
                     val store = tablet.store
                     if (m == null || store == null) { onDone("Slip not found"); return@launch }
                     val address = tablet.printerAddress()
+                    val header = SlipPrinter.Header(tablet.companyName(), tablet.companyAddress())
+                    val signature = { role: String -> tablet.signatureFile(m.id, role).takeIf { it.exists() }?.readBytes() }
                     if (address == null) {
-                        SlipPrinter.printSystem(context, m, store)
+                        SlipPrinter.printSystem(context, m, store, header, signature)
                         onDone(null)
                     } else {
-                        onDone(SlipPrinter.printBluetooth(context, address, SlipPrinter.escPos(m, store, tablet.printerColumns(), reprint)))
+                        val bytes = withContext(Dispatchers.Default) {
+                            SlipPrinter.escPos(m, store, tablet.printerColumns(), reprint, header, signature)
+                        }
+                        onDone(SlipPrinter.printBluetooth(context, address, bytes))
                     }
                     if (reprint) tablet.noteReprint(m)
                 }
@@ -150,12 +159,18 @@ fun App(tablet: Tablet) {
         return
     }
     val sync = { scope.launch { tablet.syncNow() }; Unit }
+    screens.SaveableStateProvider(nav.currentKey) { Screens(tablet, nav, actions, sync) }
+}
+
+@Composable
+private fun Screens(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
     when (val r = nav.current) {
         Route.Home -> HomeScreen(tablet, nav)
         is Route.Choose -> ChooseScreen(tablet, nav, actions, r.job)
         is Route.Found -> FoundScreen(tablet, nav, actions, r.job, r.asset)
         is Route.Litres -> LitresScreen(tablet, nav, r.target, r.method)
         is Route.Confirm -> ConfirmScreen(tablet, nav, r, sync)
+        is Route.Sign -> SignScreen(tablet, nav, r.context, r.heading, r.litresMl, r.details, r.party, r.assetId, r.keeperRole, r.save, sync)
         is Route.Saved -> SavedScreen(tablet, nav, actions, r.movementId)
         Route.Receive -> ReceiveScreen(tablet, nav, actions, sync)
         is Route.Outside -> OutsideScreen(tablet, nav, actions, r.asset, r.method, sync)

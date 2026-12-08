@@ -52,6 +52,7 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.Keypad
 import lk.assetengineering.fuel_comsumption_tracker.ui.ListRow
 import lk.assetengineering.fuel_comsumption_tracker.ui.LitresPanel
 import lk.assetengineering.fuel_comsumption_tracker.ui.Nav
+import lk.assetengineering.fuel_comsumption_tracker.ui.Party
 import lk.assetengineering.fuel_comsumption_tracker.ui.PlainButton
 import lk.assetengineering.fuel_comsumption_tracker.ui.Rounded
 import lk.assetengineering.fuel_comsumption_tracker.ui.Route
@@ -89,12 +90,11 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
     var reference by rememberSaveable { mutableStateOf("") }
     var expected by rememberSaveable { mutableStateOf("") }
     var photoPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var confirming by remember { mutableStateOf(false) }
     val ml = Fuel.parseMl(text)
     val expectedMl = Fuel.parseMl(expected)
     val store = tablet.store
 
-    Screen("Add fuel", onBack = { if (confirming) confirming = false else nav.back() }, onHome = { nav.home() }, context = "Store ${store?.code ?: ""}") {
+    Screen("Add fuel", onBack = { nav.back() }, onHome = { nav.home() }, context = "Store ${store?.code ?: ""}") {
         TwoColumns(leftWeight = 1.3f, rightWeight = 1f, left = {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Hint("Count what actually went into the tank or barrels.")
@@ -104,21 +104,18 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                 PhotoBox(photoPath?.let { File(it) }, "Photo of the delivery note") { actions.takePhoto { f -> if (f != null) photoPath = f.path } }
                 if (ml != null && expectedMl != null && ml < expectedMl) Banner("${Fuel.litresWithUnit(expectedMl - ml)} less than the delivery note. The admin will see it.", Tone.Warn)
             }
-            if (confirming && ml != null) {
-                Card(Modifier.fillMaxWidth(), color = AF.Mint) {
-                    Text("Add ${Fuel.litresWithUnit(ml)} to ${store?.code ?: "the store"}?", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Stock after: ${Fuel.litresWithUnit(tablet.stockMl() + ml)}", fontSize = 17.sp)
-                }
-                GoldButton("Confirm and print") {
-                    val m = tablet.receive(ml, expectedMl, reference, photoPath?.let { File(it) })
-                    sync()
-                    nav.finish(Route.Saved(m.id))
-                }
-            } else {
-                GoldButton("Next: check and print", enabled = ml != null && ml > 0) { confirming = true }
+            GoldButton("Next: sign", enabled = ml != null && ml > 0) {
+                val litres = ml!!
+                val photo = photoPath?.let { File(it) }
+                nav.go(Route.Sign("Add fuel", "Add to ${store?.code ?: "the store"}", litres,
+                    listOfNotNull(reference.trim().takeIf { it.isNotEmpty() }?.let { "PO / delivery note $it" },
+                        "Stock after: ${Fuel.litresWithUnit(tablet.stockMl() + litres)}"),
+                    Party.Delivery, null, "Storekeeper (received by)") { signoff ->
+                    tablet.receive(litres, expectedMl, reference, photo, signoff)
+                })
             }
         }, right = {
-            Keypad({ text = Fuel.keypad(text, it); confirming = false }, modifier = Modifier.fillMaxWidth(), keyHeight = 72.dp)
+            Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth(), keyHeight = 72.dp)
             PlainButton("Cancel") { nav.home() }
         })
     }
@@ -136,14 +133,13 @@ fun OutsideScreen(tablet: Tablet, nav: Nav, actions: Actions, asset: Asset, meth
     var reading by rememberSaveable { mutableStateOf("") }
     var mismatch by rememberSaveable { mutableStateOf(false) }
     var photoPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var confirming by remember { mutableStateOf(false) }
     val station: Station? = stations.firstOrNull { it.id == stationId }
     val ml = Fuel.parseMl(text)
     val authorisedMl = Fuel.parseMl(authorised)
     val duplicate = if (station != null && receiptNo.isNotBlank()) tablet.receiptSeen(station.id, receiptNo) else null
     val ready = station != null && ml != null && ml > 0 && receiptNo.isNotBlank() && duplicate == null
 
-    Screen("Outside station fuel", onBack = { if (confirming) confirming = false else nav.back() }, onHome = { nav.home() }) {
+    Screen("Outside station fuel", onBack = { nav.back() }, onHome = { nav.home() }) {
         TwoColumns(leftWeight = 1.3f, rightWeight = 1f, left = {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AssetRow(asset, sub = "Tap to change", onClick = { nav.back() })
@@ -165,19 +161,16 @@ fun OutsideScreen(tablet: Tablet, nav: Nav, actions: Actions, asset: Asset, meth
             Text("Litres on the receipt", fontSize = 16.sp, color = AF.Muted)
             LitresPanel(text)
             if (ml != null && authorisedMl != null && ml < authorisedMl) Banner("${Fuel.litresWithUnit(authorisedMl - ml)} below the slip. Only the receipt litres count.", Tone.Warn)
-            if (confirming && ready) {
-                Card(Modifier.fillMaxWidth(), color = AF.Mint) {
-                    Text("${Fuel.litresWithUnit(ml!!)} for ${asset.plate}", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    Text("At ${station!!.label}, receipt ${receiptNo.trim()}. Store stock does not change.", fontSize = 16.sp)
-                }
-                GoldButton("Confirm and print") {
-                    val m = tablet.outside(asset, station!!, ml!!, authorisedMl, receiptNo, reading, mismatch, method, photoPath?.let { File(it) })
-                    sync()
-                    nav.finish(Route.Saved(m.id))
-                }
-            } else {
-                Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth().weight(1f), keyHeight = 60.dp)
-                GoldButton("Next: check and print", enabled = ready) { confirming = true }
+            Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth().weight(1f), keyHeight = 60.dp)
+            GoldButton("Next: sign", enabled = ready) {
+                val litres = ml!!
+                val at = station!!
+                val photo = photoPath?.let { File(it) }
+                nav.go(Route.Sign("Outside station fuel", "${asset.plate} at ${at.label}", litres,
+                    listOf("Receipt ${receiptNo.trim()}", "Store stock does not change."),
+                    Party.Driver, asset.id, "Storekeeper (entered by)") { signoff ->
+                    tablet.outside(asset, at, litres, authorisedMl, receiptNo, reading, mismatch, method, photo, signoff)
+                })
             }
         })
     }
@@ -279,7 +272,10 @@ fun SlipScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) {
 
     Screen("Slip ${m.slipNo}", onBack = { nav.back() }, onHome = { nav.home() }) {
         TwoColumns(left = {
-            SlipPreview(m.title, SlipPrinter.lines(m, store), Fuel.litresWithUnit(m.litresMl), Modifier.fillMaxWidth())
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SlipPreview(m.title, SlipPrinter.lines(m, store), Fuel.litresWithUnit(m.litresMl), Modifier.fillMaxWidth())
+                if (m.kind in listOf("issue", "receipt", "outside")) SignedBy(tablet, m)
+            }
         }, right = {
             Row { UploadBadge(m) }
             if (m.pending == 2) Banner("The office did not accept this slip: ${m.uploadError ?: ""}. Tell your supervisor.", Tone.Bad)

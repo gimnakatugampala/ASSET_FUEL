@@ -19,7 +19,7 @@ export default function Setup() {
       <Row icon="site" to="/setup/locations" title="Locations and sites" sub="Copied from Business Central when the link is on" />
       <p className="section">Reports and rules</p>
       <Row icon="chart" to="/setup/reports" title="Reports and Excel export" sub="Fuel issued by vehicle, store, site or day" />
-      <Row icon="sliders" to="/setup/settings" title="Alert rules" sub="Limits for tanks, refuels, counts, BC" />
+      <Row icon="sliders" to="/setup/settings" title="Rules and slip" sub="Alert limits, quick litres, printed slip header" />
       <p className="section">You</p>
       <Row icon="key" to="/setup/account" title={user?.name ?? "Account"} sub={`${user?.role === "admin" ? "Admin" : "Office"} · change password`} />
       <Row icon="logout" onClick={signOut} title="Sign out" right={<span />} />

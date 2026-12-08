@@ -5,9 +5,13 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -56,23 +60,146 @@ object SlipPrinter {
         }
         if (m.reading.isNotBlank()) out.add("Km / hours" to m.reading)
         if (m.note.isNotBlank()) out.add("Note" to m.note)
+        if (m.requestedByName.isNotBlank()) {
+            out.add((if (m.kind == "receipt") "Delivered by" else if (m.destType == "site") "Collected by" else "Driver") to m.requestedByName)
+        }
         out.add("Storekeeper" to (m.recordedByName ?: ""))
         return out
     }
 
-    fun escPos(m: Movement, store: StoreInfo, columns: Int, reprint: Boolean): ByteArray {
+    /** Company name and address printed at the top, set by the admin. */
+    data class Header(val company: String, val address: String)
+
+    /** One part of the printed slip. The thermal printer and Android printing draw the same parts. */
+    sealed interface Part {
+        data class Heading(val text: String, val big: Boolean = false) : Part
+        data class Plain(val text: String, val center: Boolean = false) : Part
+        data class Line(val label: String, val value: String) : Part
+        data class Items(val rows: List<List<String>>) : Part
+        data class SignOff(val heading: String, val name: String, val title: String, val png: ByteArray?, val signed: Boolean, val date: String) : Part
+        data object Rule : Part
+    }
+
+    /** The paper Goods Issued Note, in the same order: header, number and date, items, remarks, sign-off, issue details. */
+    fun parts(m: Movement, store: StoreInfo, header: Header, reprint: Boolean, signature: (String) -> ByteArray?): List<Part> {
+        val out = ArrayList<Part>()
+        if (header.company.isNotBlank()) out.add(Part.Heading(header.company))
+        if (header.address.isNotBlank()) out.add(Part.Plain(header.address, center = true))
+        out.add(Part.Heading(m.title, big = true))
+        if (reprint) out.add(Part.Plain("** REPRINT **", center = true))
+        out.add(Part.Rule)
+        out.add(Part.Line("No:", m.slipNo))
+        out.add(Part.Line("Date:", Fuel.date(m.occurredAt)))
+        out.add(Part.Line("Project:", store.locationName.ifBlank { store.name }))
+        if (m.kind == "receipt" && m.reference.isNotBlank()) out.add(Part.Line("P.O. / delivery note:", m.reference))
+        out.add(Part.Rule)
+        out.add(Part.Items(listOf(listOf("Item", "Unit", "Qty"), listOf(store.fuel.ifBlank { "Diesel" }, "L", Fuel.litres(m.litresMl)))))
+        out.add(Part.Rule)
+        val remarks = ArrayList<String>()
+        when {
+            m.destType == "site" -> remarks.add("Site ${m.siteCode ?: ""} (barrels)")
+            m.assetPlate != null -> remarks.add("${if (m.assetKind == "machine") "Machine" else "Vehicle"} ${m.assetPlate}" +
+                if (m.assetOwnership == "rented") " (rented)" else "")
+        }
+        if (m.reading.isNotBlank()) remarks.add("${if (m.assetKind == "machine") "Hours" else "Meter"} ${m.reading}")
+        if (m.kind == "outside") {
+            remarks.add("Station ${m.stationName ?: ""}")
+            remarks.add("Station receipt ${m.reference}")
+            m.authorisedMl?.let { remarks.add("Authorised ${Fuel.litresWithUnit(it)}") }
+        }
+        m.expectedMl?.let { remarks.add("Delivery note ${Fuel.litresWithUnit(it)}") }
+        if (remarks.isNotEmpty()) {
+            out.add(Part.Plain("Remarks:"))
+            remarks.forEach { out.add(Part.Line("", it)) }
+            out.add(Part.Rule)
+        }
+        val day = Fuel.date(m.occurredAt)
+        val first = when {
+            m.kind == "receipt" -> "Delivered by"
+            m.destType == "site" -> "Collected by"
+            else -> "Requested by"
+        }
+        out.add(Part.SignOff(first, m.requestedByName, m.requestedByTitle, signature("requested"), m.signed("requested"), day))
+        out.add(Part.SignOff(if (m.kind == "receipt") "Received by" else "Issued by", m.recordedByName ?: "", "Storekeeper",
+            signature("issued"), m.signed("issued"), day))
+        if (m.certifiedByName.isNotBlank() || m.signed("certified")) {
+            out.add(Part.SignOff("Certified by", m.certifiedByName, m.certifiedByTitle, signature("certified"), m.signed("certified"), day))
+        }
+        out.add(Part.Rule)
+        out.add(Part.Line(if (m.kind == "receipt") "Received date & time:" else "Issued date & time:", "${Fuel.date(m.occurredAt)} ${Fuel.time(m.occurredAt)}"))
+        out.add(Part.Line(if (m.kind == "receipt") "Received location:" else "Issued location:", "${store.code} ${store.name}".trim()))
+        if (m.note.isNotBlank()) out.add(Part.Line("Purpose:", m.note))
+        return out
+    }
+
+    fun escPos(m: Movement, store: StoreInfo, columns: Int, reprint: Boolean, header: Header, signature: (String) -> ByteArray?): ByteArray {
         val p = EscPos(columns)
-        p.center(true).bold(true).line("ASSET FUEL").line(m.title).bold(false)
-        if (reprint) p.line("** REPRINT **")
-        p.center(false).rule()
-        for ((label, value) in lines(m, store)) p.pair(label, value)
-        p.rule().center(true).line("LITRES").big(true).bold(true).line(Fuel.litresWithUnit(m.litresMl)).big(false).bold(false)
-        p.center(false).feed(2)
-        val signer = when (m.kind) { "receipt" -> "Delivered by"; "outside" -> "Driver"; else -> "Received by" }
-        p.line("$signer: ______________________").feed(1)
-        p.line("Storekeeper: ____________________").feed(1)
-        p.center(true).line("Keep this slip. It replaces the handwritten note.").feed(3).cut()
+        val signatureDots = if (columns >= 48) 360 else 240
+        for (part in parts(m, store, header, reprint, signature)) {
+            when (part) {
+                is Part.Heading -> {
+                    p.center(true).bold(true)
+                    if (part.big) p.line(part.text) else part.text.chunked(columns).forEach { p.line(it) }
+                    p.bold(false).center(false)
+                }
+                is Part.Plain -> p.center(part.center).line(part.text).center(false)
+                is Part.Line -> if (part.label.isEmpty()) part.value.chunked(columns - 2).forEach { p.line("  $it") } else p.pair(part.label, part.value)
+                is Part.Items -> {
+                    val widths = listOf(columns - 16, 6, 10)
+                    part.rows.forEachIndexed { i, row -> p.bold(i == 0).row(row, widths) }
+                    p.bold(false)
+                }
+                is Part.SignOff -> {
+                    p.bold(true).line(part.heading).bold(false)
+                    p.pair("Name:", part.name.ifBlank { "-" })
+                    if (part.title.isNotBlank()) p.pair("Designation:", part.title)
+                    val picture = part.png?.let { monochrome(it, signatureDots) }
+                    when {
+                        picture != null -> { p.line("Signature:"); p.raster(picture.width, picture.height, picture.bits) }
+                        part.signed -> p.pair("Signature:", "signed on the tablet")
+                        else -> p.feed(1).line("Signature: " + "_".repeat(maxOf(10, columns - 12)))
+                    }
+                    p.pair("Date:", part.date).feed(1)
+                }
+                Part.Rule -> p.rule()
+            }
+        }
+        p.center(true).line("Printed by Asset Fuel. Keep this copy.").center(false).feed(3).cut()
         return p.bytes()
+    }
+
+    class Picture(val width: Int, val height: Int, val bits: ByteArray)
+
+    /** Turns a signature PNG into printer dots: at most [maxDots] wide, trimmed to the ink, 1 bit per dot. */
+    fun monochrome(png: ByteArray, maxDots: Int): Picture? {
+        val source = BitmapFactory.decodeByteArray(png, 0, png.size) ?: return null
+        val scale = minOf(1f, maxDots.toFloat() / source.width)
+        val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1),
+            (source.height * scale).toInt().coerceAtLeast(1), true) else source
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val dark = BooleanArray(w * h) { i ->
+            val c = pixels[i]
+            val lum = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+            Color.alpha(c) > 128 && lum < 160
+        }
+        var top = h; var bottom = -1; var left = w; var right = -1
+        for (y in 0 until h) for (x in 0 until w) if (dark[y * w + x]) {
+            if (y < top) top = y; if (y > bottom) bottom = y; if (x < left) left = x; if (x > right) right = x
+        }
+        if (bottom < 0) return null
+        top = maxOf(0, top - 4); bottom = minOf(h - 1, bottom + 4); left = maxOf(0, left - 4); right = minOf(w - 1, right + 4)
+        val outW = right - left + 1
+        val outH = bottom - top + 1
+        val rowBytes = (outW + 7) / 8
+        val bits = ByteArray(rowBytes * outH)
+        for (y in 0 until outH) for (x in 0 until outW) if (dark[(y + top) * w + (x + left)]) {
+            val i = y * rowBytes + x / 8
+            bits[i] = (bits[i].toInt() or (0x80 shr (x % 8))).toByte()
+        }
+        return Picture(outW, outH, bits)
     }
 
     fun hasBluetoothPermission(context: Context): Boolean =
@@ -117,13 +244,13 @@ object SlipPrinter {
     }
 
     /** Android's own print screen, for a Wi-Fi or USB printer, or to save a PDF. */
-    fun printSystem(context: Context, m: Movement, store: StoreInfo) {
+    fun printSystem(context: Context, m: Movement, store: StoreInfo, header: Header, signature: (String) -> ByteArray?) {
         val manager = context.getSystemService(PrintManager::class.java) ?: return
-        manager.print(m.slipNo, PdfSlip(context, m, store), PrintAttributes.Builder()
+        manager.print(m.slipNo, PdfSlip(context, m, parts(m, store, header, false, signature)), PrintAttributes.Builder()
             .setMediaSize(PrintAttributes.MediaSize.ISO_A6).setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME).build())
     }
 
-    private class PdfSlip(private val context: Context, private val m: Movement, private val store: StoreInfo) : PrintDocumentAdapter() {
+    private class PdfSlip(private val context: Context, private val m: Movement, private val parts: List<Part>) : PrintDocumentAdapter() {
         private var attributes: PrintAttributes? = null
 
         override fun onLayout(oldAttributes: PrintAttributes?, newAttributes: PrintAttributes, cancellationSignal: CancellationSignal?,
@@ -150,29 +277,48 @@ object SlipPrinter {
             }
         }
 
+        /** A6 page drawn in a 260-unit wide space, the same parts as the thermal slip. */
         private fun draw(canvas: Canvas, width: Float) {
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 10f }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+            val regular = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            val bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             val scale = width / 260f
             canvas.save()
             canvas.scale(scale, scale)
-            paint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            paint.textSize = 14f
-            canvas.drawText(m.title, 12f, 24f, paint)
-            paint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            paint.textSize = 9f
-            var y = 44f
-            for ((label, value) in lines(m, store)) {
-                canvas.drawText(label, 12f, y, paint)
-                canvas.drawText(value, 110f, y, paint)
-                y += 14f
+            var y = 14f
+            fun text(value: String, x: Float, size: Float, face: Typeface, center: Boolean = false) {
+                paint.textSize = size; paint.typeface = face
+                paint.textAlign = if (center) Paint.Align.CENTER else Paint.Align.LEFT
+                canvas.drawText(value, if (center) 130f else x, y, paint)
+                paint.textAlign = Paint.Align.LEFT
             }
-            paint.textSize = 22f
-            paint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            canvas.drawText(Fuel.litresWithUnit(m.litresMl), 12f, y + 22f, paint)
-            paint.textSize = 9f
-            paint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            canvas.drawText("Received by ____________________", 12f, y + 52f, paint)
-            canvas.drawText("Storekeeper ____________________", 12f, y + 72f, paint)
+            for (part in parts) {
+                when (part) {
+                    is Part.Heading -> { y += if (part.big) 14f else 10f; text(part.text, 0f, if (part.big) 13f else 10f, bold, center = true); y += 3f }
+                    is Part.Plain -> { y += 10f; text(part.text, 8f, 7.5f, regular, center = part.center) }
+                    is Part.Line -> { y += 10f; text(part.label, 8f, 7.5f, bold); text(part.value, if (part.label.isEmpty()) 16f else 100f, 7.5f, regular) }
+                    is Part.Items -> part.rows.forEachIndexed { i, row ->
+                        y += 11f
+                        val face = if (i == 0) bold else regular
+                        text(row[0], 8f, 8f, face); text(row[1], 150f, 8f, face); text(row[2], 200f, 8f, face)
+                    }
+                    is Part.SignOff -> {
+                        y += 12f; text(part.heading, 8f, 8f, bold)
+                        y += 10f; text("Name: ${part.name.ifBlank { "-" }}${if (part.title.isNotBlank()) "   Designation: ${part.title}" else ""}", 8f, 7.5f, regular)
+                        val picture = part.png?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        if (picture != null) {
+                            val h = 36f
+                            val w = minOf(180f, h * picture.width / picture.height)
+                            canvas.drawBitmap(picture, Rect(0, 0, picture.width, picture.height), RectF(8f, y + 3f, 8f + w, y + 3f + h), paint)
+                            y += h + 3f
+                        } else {
+                            y += 10f; text(if (part.signed) "Signature: signed on the tablet" else "Signature: ______________________", 8f, 7.5f, regular)
+                        }
+                        y += 10f; text("Date: ${part.date}", 8f, 7.5f, regular)
+                    }
+                    Part.Rule -> { y += 6f; paint.strokeWidth = 0.5f; canvas.drawLine(8f, y, 252f, y, paint) }
+                }
+            }
             canvas.restore()
         }
     }

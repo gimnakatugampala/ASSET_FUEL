@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { photoUrl, post, type Alert, type Asset, type BcEntry, type Correction, type Movement } from "../api";
+import { photoUrl, post, signatureUrl, type Alert, type Asset, type BcEntry, type Correction, type Movement, type SignatureRole } from "../api";
 import { KIND_LABEL, litres, signed, target, when } from "../format";
 import { isAdmin } from "../App";
 import { Badge, ErrorBanner, Field, KV, Screen, toast, useAction, useLoad } from "../ui";
@@ -52,6 +52,7 @@ export default function MovementDetail() {
       {m.erp_status === "pending" && ["issue", "receipt", "outside", "adjustment"].includes(m.kind) && (
         <Link className="btn primary" to={`/movements/${m.id}/link`}>Link ERP document</Link>
       )}
+      {["issue", "receipt", "outside"].includes(m.kind) && <Signatures m={m} />}
       {m.has_photo ? (
         <div className="card"><b>Receipt photo</b>{photo ? <img className="photo" src={photo} alt="Receipt" style={{ marginTop: 8 }} /> : <p className="note">Loading photo…</p>}</div>
       ) : (m.kind === "receipt" || m.kind === "outside") ? (
@@ -77,6 +78,42 @@ export default function MovementDetail() {
       ))}
       {isAdmin() || <p className="note">Office accounts can link ERP documents. Approvals need an admin.</p>}
     </Screen>
+  );
+}
+
+/** The three sign-off boxes of the paper Goods Issued Note, as signed on the tablet. */
+function Signatures({ m }: { m: Movement }) {
+  const [urls, setUrls] = useState<Partial<Record<SignatureRole, string>>>({});
+  const roles = (m.signatures ?? []).join(",");
+  useEffect(() => {
+    const made: string[] = [];
+    let live = true;
+    for (const role of m.signatures ?? []) {
+      signatureUrl(m.id, role).then((u) => { made.push(u); if (live) setUrls((old) => ({ ...old, [role]: u })); }).catch(() => undefined);
+    }
+    return () => { live = false; made.forEach((u) => URL.revokeObjectURL(u)); };
+  }, [m.id, roles]); // eslint-disable-line react-hooks/exhaustive-deps
+  const other = m.kind === "receipt" ? "Delivered by" : m.dest_type === "site" ? "Collected by" : "Requested by (driver)";
+  const boxes: [SignatureRole, string, string, string][] = [
+    ["requested", other, m.requested_by_name, m.requested_by_title],
+    ["issued", m.kind === "receipt" ? "Received by" : "Issued by", m.recorded_by_name ?? "", "Storekeeper"],
+    ["certified", "Certified by", m.certified_by_name, m.certified_by_title],
+  ];
+  const shown = boxes.filter(([role, , name]) => role !== "certified" || name || m.signatures?.includes(role));
+  return (
+    <div className="card">
+      <b>Signatures</b>
+      {!m.signatures?.length && <p className="note">This slip was saved without signatures.</p>}
+      <div className="signatures">
+        {shown.map(([role, label, name, title]) => (
+          <div key={role} className="signature">
+            <span className="note">{label}</span>
+            {urls[role] ? <img src={urls[role]} alt={`${label} signature`} /> : <div className="unsigned">{m.signatures?.includes(role) ? "Loading…" : "Not signed"}</div>}
+            <span>{name || "–"}{title ? ` · ${title}` : ""}</span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 

@@ -1,6 +1,7 @@
 package lk.assetengineering.fuel_comsumption_tracker.data
 
 import android.content.Context
+import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -101,49 +102,73 @@ class Tablet private constructor(context: Context) {
         .put("id", id).put("kind", kind).put("slip_no", slip).put("occurred_at", time).put("litres_ml", litresMl)
         .put("recorded_by", keeper?.id)
 
-    fun giveToAsset(asset: Asset, litresMl: Long, reading: String, scanMethod: String): Movement {
+    fun giveToAsset(asset: Asset, litresMl: Long, reading: String, scanMethod: String, signoff: Signoff): Movement {
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue")
-        val m = Movement(id, "issue", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, null, null,
+        val draft = Movement(id, "issue", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, null, null,
             litresMl, -litresMl, null, null, "", reading.trim(), "", scanMethod, false, keeper?.id, keeper?.name, time,
             "pending", false, 1, null, null, false)
-        db.saveMovement(m, base("issue", id, slip, litresMl, time).put("dest_type", "asset").put("asset_id", asset.id)
+        val m = saveSigned(draft, signoff, base("issue", id, slip, litresMl, time).put("dest_type", "asset").put("asset_id", asset.id)
             .put("reading", reading.trim()).put("scan_method", scanMethod))
         changed()
         return m
     }
 
-    fun giveToSite(site: Site, litresMl: Long, note: String): Movement {
+    fun giveToSite(site: Site, litresMl: Long, note: String, signoff: Signoff): Movement {
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue")
-        val m = Movement(id, "issue", slip, "site", null, null, null, null, site.code, null, null, litresMl, -litresMl,
+        val draft = Movement(id, "issue", slip, "site", null, null, null, null, site.code, null, null, litresMl, -litresMl,
             null, null, "", "", note.trim(), "list", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, null, false)
-        db.saveMovement(m, base("issue", id, slip, litresMl, time).put("dest_type", "site").put("dest_location_code", site.code)
+        val m = saveSigned(draft, signoff, base("issue", id, slip, litresMl, time).put("dest_type", "site").put("dest_location_code", site.code)
             .put("note", note.trim()).put("scan_method", "list"))
         changed()
         return m
     }
 
-    fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?): Movement {
+    fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?, signoff: Signoff): Movement {
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("receipt")
-        val m = Movement(id, "receipt", slip, null, null, null, null, null, null, null, null, litresMl, litresMl, expectedMl,
+        val draft = Movement(id, "receipt", slip, null, null, null, null, null, null, null, null, litresMl, litresMl, expectedMl,
             null, reference.trim(), "", "", "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false)
-        db.saveMovement(m, base("receipt", id, slip, litresMl, time).put("reference", reference.trim())
+        val m = saveSigned(draft, signoff, base("receipt", id, slip, litresMl, time).put("reference", reference.trim())
             .put("expected_ml", expectedMl ?: JSONObject.NULL))
         changed()
         return m
     }
 
     fun outside(asset: Asset, station: Station, litresMl: Long, authorisedMl: Long?, receiptNo: String, reading: String,
-                plateMismatch: Boolean, scanMethod: String, photo: File?): Movement {
+                plateMismatch: Boolean, scanMethod: String, photo: File?, signoff: Signoff): Movement {
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("outside")
-        val m = Movement(id, "outside", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, station.id,
+        val draft = Movement(id, "outside", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, station.id,
             station.label, litresMl, 0, null, authorisedMl, receiptNo.trim(), reading.trim(), "", scanMethod, plateMismatch,
             keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false)
-        db.saveMovement(m, base("outside", id, slip, litresMl, time).put("asset_id", asset.id).put("station_id", station.id)
+        val m = saveSigned(draft, signoff, base("outside", id, slip, litresMl, time).put("asset_id", asset.id).put("station_id", station.id)
             .put("reference", receiptNo.trim()).put("reading", reading.trim()).put("authorised_ml", authorisedMl ?: JSONObject.NULL)
             .put("plate_mismatch", plateMismatch).put("scan_method", scanMethod))
         changed()
         return m
     }
+
+    private fun saveSigned(draft: Movement, signoff: Signoff, upload: JSONObject): Movement {
+        val images = signoff.images
+        val encoded = JSONObject()
+        for ((role, png) in images) {
+            signatureFile(draft.id, role).writeBytes(png)
+            encoded.put(role, Base64.encodeToString(png, Base64.NO_WRAP))
+        }
+        upload.put("requested_by_name", signoff.requestedName.trim()).put("requested_by_title", signoff.requestedTitle.trim())
+            .put("certified_by_name", signoff.certifiedName.trim()).put("certified_by_title", signoff.certifiedTitle.trim())
+            .put("signatures", encoded)
+        val m = draft.copy(requestedByName = signoff.requestedName.trim(), requestedByTitle = signoff.requestedTitle.trim(),
+            certifiedByName = signoff.certifiedName.trim(), certifiedByTitle = signoff.certifiedTitle.trim(),
+            signedRoles = listOf("requested", "issued", "certified").filter { it in images }.joinToString(","))
+        db.saveMovement(m, upload)
+        return m
+    }
+
+    /** Where a signature drawn on this tablet is kept. Slips from other tablets have none here. */
+    fun signatureFile(movementId: String, role: String): File =
+        File(files, "signatures").apply { mkdirs() }.let { File(it, "$movementId-$role.png") }
+
+    fun companyName(): String = db.get("slip_company_name") ?: "ASSET ENGINEERING (PRIVATE) LIMITED"
+    fun companyAddress(): String = db.get("slip_company_address") ?: "No.34, Ward Place, Colombo 07, Sri Lanka."
 
     /** A receipt number already saved on this tablet for the same station. The server checks all tablets. */
     fun receiptSeen(stationId: String, receiptNo: String): Movement? =

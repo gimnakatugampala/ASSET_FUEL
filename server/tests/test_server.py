@@ -242,6 +242,32 @@ def test_photo_upload_once(client, setup, admin):
     assert got.status_code == 200 and got.content == jpeg
 
 
+def test_signatures_kept_with_the_slip(client, setup, admin):
+    import base64
+    png = b"\x89PNG\r\n\x1a\n" + b"sig" * 20
+    signed = issue(setup, 40, requested_by_name="Chandrasiri", requested_by_title="Driver",
+                   signatures={"requested": base64.b64encode(png).decode(), "issued": base64.b64encode(png + b"2").decode()})
+    bad = issue(setup, 10, signatures={"requested": base64.b64encode(b"not a png").decode()})
+    odd = issue(setup, 10, signatures={"boss": base64.b64encode(png).decode()})
+    result = sync(client, setup, movements=[signed, bad, odd])
+    assert result["accepted"] == [signed["id"]]
+    assert {r["id"] for r in result["rejected"]} == {bad["id"], odd["id"]}
+    assert sync(client, setup, movements=[signed])["accepted"] == [signed["id"]]  # retry is fine
+    detail = client.get(f"/api/v1/admin/movements/{signed['id']}", headers=admin).json()["movement"]
+    assert detail["signatures"] == ["requested", "issued"]
+    assert detail["requested_by_name"] == "Chandrasiri" and detail["requested_by_title"] == "Driver"
+    got = client.get(f"/api/v1/admin/movements/{signed['id']}/signatures/issued", headers=admin)
+    assert got.status_code == 200 and got.content == png + b"2" and got.headers["content-type"] == "image/png"
+    assert client.get(f"/api/v1/admin/movements/{signed['id']}/signatures/certified", headers=admin).status_code == 404
+
+
+def test_slip_header_settings_reach_the_tablet(client, setup, admin):
+    assert sync(client, setup)["settings"]["slip_company_name"] == "ASSET ENGINEERING (PRIVATE) LIMITED"
+    r = client.put("/api/v1/admin/settings", headers=admin, json={"slip_company_name": "Asset Engineering Ltd"})
+    assert r.status_code == 200, r.text
+    assert sync(client, setup)["settings"]["slip_company_name"] == "Asset Engineering Ltd"
+
+
 # ---------------------------------------------------------------- Business Central
 
 class FakeBc:
