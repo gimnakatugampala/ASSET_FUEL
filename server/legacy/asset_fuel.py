@@ -15,7 +15,7 @@ import threading
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from business_central import ConnectorError, DraftConnector
 
@@ -23,6 +23,7 @@ KINDS = {"Opening balance", "Receipt", "Issue", "Outside refuelling", "Stock che
 ID = re.compile(r"[a-f0-9]{32}")
 MAX_BODY = 8 * 1024 * 1024
 MAX_PHOTO = 2 * 1024 * 1024
+SRI_LANKA_TIME = dt.timezone(dt.timedelta(hours=5, minutes=30))
 DASHBOARD_REFRESH = b"""
 let editing = false;
 document.addEventListener('input', () => { editing = true; });
@@ -174,7 +175,7 @@ def litres(amount):
 
 
 def timestamp(event):
-    return dt.datetime.fromtimestamp(event["time"] / 1000, dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    return dt.datetime.fromtimestamp(event["time"] / 1000, SRI_LANKA_TIME)
 
 
 def safe_cell(value):
@@ -199,6 +200,68 @@ def export(events):
     return stream.getvalue().encode("utf-8-sig")
 
 
+def asset_filters(params):
+    return urlencode({key: params[key][0] for key in ("asset", "from", "to")
+                      if params.get(key) and params[key][0]})
+
+
+def movement_detail(event, has_photo, draft_reference, params):
+    def esc(value):
+        return html.escape(str(value), quote=True)
+
+    kind = event["kind"]
+    source = event.get("station") or " / ".join(
+        value for value in (event.get("site"), event.get("storage")) if value
+    )
+    fields = [
+        ("Recorded at", timestamp(event).strftime("%d %b %Y %H:%M") + " Sri Lanka time"),
+        ("Fuel source", source),
+        ("Vehicle or machine", event.get("asset")),
+        ("Ownership", event.get("ownership")),
+        ("Receipt number" if kind == "Outside refuelling" else "Source reference", event.get("reference")),
+        ("Meter reading", event.get("reading")),
+    ]
+    if "authorised" in event:
+        fields.extend((
+            ("Authorised fuel", litres(event["authorised"]) + " L"),
+            ("Actual less authorised", litres(event["volume"] - event["authorised"]) + " L"),
+        ))
+    if event.get("erp"):
+        fields.append(("ERP status", "Posted · " + event["erp"]))
+    elif draft_reference:
+        fields.append(("ERP status", "Draft · " + draft_reference))
+    else:
+        fields.append(("ERP status", "Awaiting posting"))
+    details = "".join(f"<div><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>"
+                      for label, value in fields if value)
+    query = asset_filters(params)
+    back = "/" + ("?" + query if query else "") + "#fuel-issue-history"
+    photo_url = "/receipt/" + event["id"]
+    if has_photo:
+        evidence = (f"<section><h2>Receipt photo</h2><a href='{esc(photo_url)}'>"
+                    f"<img src='{esc(photo_url)}' alt='Station receipt for {esc(event['slip'])}'></a></section>")
+    elif kind == "Outside refuelling":
+        evidence = "<section><h2>Receipt evidence</h2><p>No receipt photo is available on the server.</p></section>"
+    else:
+        evidence = ""
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(event['slip'])} · Asset Fuel</title>
+<style>
+*{{box-sizing:border-box}}body{{margin:0;background:#f2efe6;color:#192e26;font:16px system-ui,sans-serif}}
+header{{background:#11634f;color:white;padding:14px 20px}}header a{{color:white;text-decoration:none}}
+main{{max-width:1000px;margin:auto;padding:16px}}h1,h2,p{{margin:0 0 12px}}
+.layout{{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}}
+section{{background:white;border:1px solid #dce1d7;border-radius:12px;padding:16px;min-width:0}}
+.litres{{display:block;color:#11634f;font-size:2.5rem;margin-bottom:12px}}
+dl{{margin:0}}dl div{{border-top:1px solid #dce1d7;padding:9px 0;overflow-wrap:anywhere}}
+dt{{color:#485e54;font-size:.85rem}}dd{{margin:3px 0 0;font-weight:600}}img{{display:block;max-width:100%;height:auto}}
+@media(max-width:640px){{.layout{{grid-template-columns:1fr}}}}
+</style></head><body><header><a href="{esc(back)}">‹ Back to fuel issue history</a></header>
+<main><h1>{esc(event['slip'])}</h1><div class="layout"><section><h2>{esc(kind)}</h2>
+<strong class="litres">{esc(litres(event['volume']))} L</strong><dl>{details}</dl></section>
+{evidence}</div></main></body></html>"""
+
+
 def dashboard(events, params, form_key, photos, drafts, draft_kinds):
     def esc(value):
         return html.escape(str(value), quote=True)
@@ -219,6 +282,9 @@ def dashboard(events, params, form_key, photos, drafts, draft_kinds):
             dt.date.fromisoformat(date)
     selected_asset = params.get("asset", [""])[0].strip().lower()
     stocks, totals, counts, movements = {}, {}, [], []
+    now = dt.datetime.now(SRI_LANKA_TIME)
+    today = now.date()
+    today_internal = today_outside = 0
     asset_names = {e["asset"].lower(): e["asset"] for e in events if "asset" in e}
     options = "<option value=''>All vehicles and machines</option>"
     for key, name in sorted(asset_names.items()):
@@ -233,7 +299,13 @@ def dashboard(events, params, form_key, photos, drafts, draft_kinds):
         if kind == "Stock check":
             counts.append(e)
         if kind in ("Issue", "Outside refuelling"):
-            day = timestamp(e).date().isoformat()
+            event_day = timestamp(e).date()
+            if event_day == today:
+                if kind == "Issue":
+                    today_internal += e["volume"]
+                else:
+                    today_outside += e["volume"]
+            day = event_day.isoformat()
             if (start and day < start) or (end and day > end):
                 continue
             key = e["asset"].lower()
@@ -273,27 +345,57 @@ def dashboard(events, params, form_key, photos, drafts, draft_kinds):
             form = (f"<form method='post' action='/office/draft'><input type='hidden' name='event' value='{esc(e['id'])}'>"
                     f"<input type='hidden' name='key' value='{esc(form_key)}'><button>Create draft</button></form>") + form
         variance = litres(e["volume"] - e["authorised"]) + " L" if "authorised" in e else ""
+        detail = f"<a class='detail-link' href='/office/movement/{esc(e['id'])}'>Slip details</a> "
         office.append((e["slip"], e["kind"], e.get("asset", ""), e.get("station", e.get("storage", "")),
-                       e["reference"], litres(e["volume"]), variance, photo + form))
+                       e["reference"], litres(e["volume"]), variance, detail + photo + form))
     recent = sorted(movements, key=lambda e: e["time"], reverse=True)[:100]
+    query = asset_filters(params)
+    detail_suffix = "?" + query if query else ""
     movement_rows = [
         (e["asset"], timestamp(e).strftime("%d %b %Y %H:%M"),
          e.get("station") or f"{e.get('site', '')} / {e.get('storage', '')}",
-         litres(e["volume"]), e["slip"])
+         litres(e["volume"]), e["slip"],
+         f"<a class='detail-link' href='/office/movement/{esc(e['id'])}{esc(detail_suffix)}' "
+         f"aria-label='Slip details for {esc(e['slip'])}'>Slip details</a>")
         for e in recent
     ]
     history = sorted((e for e in events if e.get("erp")), key=lambda e: e["time"], reverse=True)[:100]
+    def stat(label, amount, detail):
+        return (
+            "<article class='stat'><span>" + esc(label) + "</span><strong>" + esc(amount)
+            + "</strong><small>" + esc(detail) + "</small></article>"
+        )
+
+    summary = "".join((
+        stat("Fuel issued today", litres(today_internal + today_outside) + " L", now.strftime("%d %b %Y")),
+        stat("From company stores", litres(today_internal) + " L", "Issued from company stock"),
+        stat("From outside stations", litres(today_outside) + " L", "Recorded from station receipts"),
+    ))
     return """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Asset Fuel Admin</title><script src="/office/refresh.js" defer></script><style>
-*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#edf4f1;color:#142b29;max-width:1180px;margin:auto;padding:24px}
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#f2efe6;color:#192e26;max-width:1180px;margin:auto;padding:0 24px 24px}
+header{background:#11634f;color:white;padding:13px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+header p{font-weight:650;margin:0}header a{color:white;font-size:.9rem}main{min-width:0}
 section{background:white;padding:20px;margin:18px 0;border-radius:12px;scroll-margin-top:12px}h1,h2{margin:0 0 14px}p{line-height:1.5}
-nav{display:flex;gap:8px;flex-wrap:wrap}nav a{display:block;background:white;border-radius:8px;padding:11px 14px;text-decoration:none;font-weight:600}
+nav{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid #d5d9ce;padding:10px 0}
+nav a{display:block;border-radius:8px;padding:11px 14px;text-decoration:none;font-weight:650}
+nav a:hover,nav a:focus-visible{background:#dcece3;color:#154d3c}
+.intro{display:flex;align-items:end;justify-content:space-between;gap:12px;margin:22px 0 12px}
+.intro h1{font-size:2rem;margin:0}.intro p{margin:0;color:#485e54;font-size:.875rem}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.stat{background:white;border:1px solid #dce1d7;border-radius:12px;padding:16px}
+.stat span,.stat small{display:block;color:#485e54}.stat strong{display:block;color:#11634f;font-size:2rem;margin:3px 0}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:10px;border-bottom:1px solid #d0dfda;overflow-wrap:anywhere}
-th{background:#e5f1ed}input,select,button{font:inherit;padding:8px;margin:4px;max-width:100%}button{background:#146351;color:white;border:0;border-radius:5px}a{color:#146351}
+th{background:#e5f1ed}input,select,button{font:inherit;padding:8px;margin:4px;max-width:100%}button{background:#f3ad38;color:#192e26;border:0;border-radius:7px;font-weight:650}a{color:#146351}
 .empty{color:#48625e}
+.detail-link{display:inline-flex;align-items:center;min-height:44px;padding:6px 10px;border-radius:7px;background:#e5f1ed;font-weight:650;text-decoration:none}
+.detail-link:hover,.detail-link:focus-visible{background:#cee4d9;text-decoration:underline}
 @media(max-width:640px){
- body{padding:14px}h1{font-size:1.65rem}h2{font-size:1.2rem}section{padding:13px;margin:12px 0}
- nav a{flex:1 1 42%;min-height:44px}.scroll{overflow:visible}
+ body{padding:0 12px 16px}header{margin-inline:-12px;padding-inline:14px}h2{font-size:1.2rem}section{padding:13px;margin:12px 0}
+ .intro{display:block;margin-top:14px}.intro h1{font-size:1.55rem}.intro p{margin-top:4px}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stat{padding:11px}.stat:first-child{grid-column:1/-1}
+ .stat strong{font-size:1.55rem}.stat span,.stat small{font-size:.8rem}
+ nav{gap:4px}nav a{flex:1 1 30%;min-height:44px;padding:9px 4px;text-align:center;font-size:.875rem}.scroll{overflow:visible}
  table,tbody,tr{display:block}thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  tr{border:1px solid #d0dfda;border-radius:10px;margin:9px 0;padding:5px 10px}
  td{display:grid;grid-template-columns:minmax(96px,35%) minmax(0,1fr);gap:8px;padding:8px 0;border:0}
@@ -301,9 +403,11 @@ th{background:#e5f1ed}input,select,button{font:inherit;padding:8px;margin:4px;ma
  td:empty{display:none}td form{grid-column:1/-1}input:not([type=hidden]),select,button{min-height:44px;margin:3px 0}
  form{display:flex;gap:6px;flex-wrap:wrap}form input:not([type=hidden]){min-width:0}
 }
-</style></head><body><header><h1>Asset Fuel Admin</h1><p>Shared stock and fuel issued across sites. Updates every 30 seconds when the page is visible. <a href="/">Refresh</a></p></header>
-<nav aria-label="Dashboard sections"><a href="#stock">Stock</a><a href="#assets">Vehicles and machines</a>
-<a href="#checks">Stock checks</a><a href="#erp">ERP review</a></nav>""" + (
+</style></head><body><header><p>Asset Fuel</p><a href="/">Refresh</a></header>
+<nav aria-label="Dashboard sections"><a href="#live">Live</a><a href="#assets">Assets</a>
+<a href="#fuel-issue-history">Fuel issue history</a><a href="#checks">Stock checks</a><a href="#erp">ERP review</a></nav><main id="live">
+<div class="intro"><h1>Live fuel overview</h1><p>Updates every 30 seconds while visible.</p></div>""" + (
+        "<div class='stats' aria-label='Fuel issued today'>" + summary + "</div>"
         "<section id='stock'><h2>Recorded storage stock</h2>" + table(("Site", "Storage", "Litres", "Status"),
         [(site, name, litres(amount), "Negative balance: review offline issues" if amount < 0 else "")
          for site, name, amount in sorted(stocks.values())]) + "</section>"
@@ -314,15 +418,15 @@ th{background:#e5f1ed}input,select,button{font:inherit;padding:8px;margin:4px;ma
         + table(("Asset", "Ownership", "Company stock L", "Outside stations L", "Total L"),
                 [(name, ownership, litres(internal), litres(outside), litres(internal + outside))
                  for name, ownership, internal, outside in sorted(totals.values())])
-        + "<h3>Recent fuel movements</h3>"
-        + table(("Vehicle or machine", "Time", "Fuel source", "Litres", "Slip"), movement_rows)
+        + "<h3 id='fuel-issue-history'>Fuel issue history</h3>"
+        + table(("Vehicle or machine", "Time", "Fuel source", "Litres", "Slip", "Action"), movement_rows, True)
         + "</section>"
         "<section id='checks'><h2>Physical stock checks</h2>" + table(("Date", "Site", "Storage", "Recorded L", "Counted L", "Difference L", "Note", "Office action"), check_rows, True) + "</section>"
         f"<section id='erp'><h2>ERP review ({len(pending)})</h2><p><a href='/office/export.csv'>Download records that still need a draft as CSV</a>. Review and post in Business Central, then link the posted reference.</p>"
         + table(("Slip", "Type", "Asset", "Source", "Source reference", "Litres", "Actual less authorised", "Actions"), office, True)
         + "</section><section><h2>Recently linked ERP documents</h2>" + table(("Slip", "Type", "ERP reference", "Receipt"),
         [(e["slip"], e["kind"], e["erp"], f"<a href='/receipt/{esc(e['id'])}'>Receipt photo</a>"
-          if e["id"] in photos else "") for e in history], True) + "</section></body></html>")
+          if e["id"] in photos else "") for e in history], True) + "</section></main></body></html>")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -336,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'")
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
@@ -403,6 +507,20 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_data(200, photo["data"], photo["mime"])
                     else:
                         self.json(404, {"error": "Photo not found"})
+                elif not post and path.startswith("/office/movement/"):
+                    event_id = path.removeprefix("/office/movement/")
+                    row = db.execute("SELECT * FROM event WHERE id=?", (event_id,)).fetchone()
+                    if row is None:
+                        self.json(404, {"error": "Movement not found"})
+                        return
+                    event = wire(row)
+                    if event["kind"] not in ("Issue", "Receipt", "Outside refuelling"):
+                        self.json(404, {"error": "Movement not found"})
+                        return
+                    has_photo = db.execute("SELECT 1 FROM photo WHERE id=?", (event_id,)).fetchone() is not None
+                    draft = db.execute("SELECT reference FROM draft WHERE id=?", (event_id,)).fetchone()
+                    page = movement_detail(event, has_photo, draft["reference"] if draft else None, parse_qs(url.query))
+                    self.send_data(200, page.encode(), "text/html; charset=utf-8")
                 elif post and path == "/office/adjust":
                     values = {key: value[0] for key, value in parse_qs(self.read_body(4096).decode()).items()}
                     if not hmac.compare_digest(values.get("key", "").encode(), self.server.form_key.encode()):

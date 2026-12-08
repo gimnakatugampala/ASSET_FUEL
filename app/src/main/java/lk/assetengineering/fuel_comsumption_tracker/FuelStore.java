@@ -160,9 +160,40 @@ final class FuelStore extends SQLiteOpenHelper {
     }
 
     List<Asset> assets() {
+        return queryAssets(" ORDER BY label", null);
+    }
+
+    List<Asset> searchAssets(String query, int limit, int offset) {
+        return searchAssets(query, "", limit, offset);
+    }
+
+    List<Asset> searchAssets(String query, String ownership, int limit, int offset) {
+        StringBuilder clause = new StringBuilder();
+        List<String> args = new ArrayList<>();
+        if (!ownership.isEmpty()) {
+            clause.append(" WHERE ownership = ?");
+            args.add(ownership);
+        }
+        if (!query.isEmpty()) {
+            clause.append(args.isEmpty() ? " WHERE " : " AND ").append("label LIKE ? ESCAPE '!'");
+            args.add("%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+        }
+        clause.append(" ORDER BY label LIMIT ? OFFSET ?");
+        args.add(Integer.toString(limit));
+        args.add(Integer.toString(offset));
+        return queryAssets(clause.toString(), args.toArray(new String[0]));
+    }
+
+    Asset asset(long id) {
+        if (id == 0) return null;
+        List<Asset> matches = queryAssets(" WHERE id=?", new String[]{Long.toString(id)});
+        return matches.isEmpty() ? null : matches.get(0);
+    }
+
+    private List<Asset> queryAssets(String clause, String[] arguments) {
         List<Asset> assets = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(
-                "SELECT id, label, ownership FROM asset ORDER BY label", null)) {
+                "SELECT id, label, ownership FROM asset" + clause, arguments)) {
             while (cursor.moveToNext()) {
                 assets.add(new Asset(cursor.getLong(0), cursor.getString(1), cursor.getString(2)));
             }
@@ -188,6 +219,17 @@ final class FuelStore extends SQLiteOpenHelper {
                 new String[]{Long.toString(assetId)})) {
             cursor.moveToFirst();
             return cursor.getLong(0);
+        }
+    }
+
+    FuelTotals fuelTotals(long assetId) {
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT COALESCE(SUM(CASE WHEN kind=? THEN -volume ELSE 0 END),0), "
+                        + "COALESCE(SUM(CASE WHEN kind=? THEN -volume ELSE 0 END),0) "
+                        + "FROM movement WHERE asset_id=? AND sync_error IS NULL",
+                new String[]{ISSUE, OUTSIDE, Long.toString(assetId)})) {
+            cursor.moveToFirst();
+            return new FuelTotals(cursor.getLong(0), cursor.getLong(1));
         }
     }
 
@@ -267,19 +309,22 @@ final class FuelStore extends SQLiteOpenHelper {
                 new String[]{Long.toString(movementId), OPENING});
     }
 
-    void recordCheck(long storageId, long counted, String note) {
+    StockCheck recordCheck(long storageId, long counted, String note) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             ContentValues values = new ContentValues();
             values.put("storage_id", storageId);
             values.put("public_id", publicId());
-            values.put("expected", balance(db, storageId));
+            long expected = balance(db, storageId);
+            long recordedAt = System.currentTimeMillis();
+            values.put("expected", expected);
             values.put("counted", counted);
             values.put("note", note);
-            values.put("recorded_at", System.currentTimeMillis());
+            values.put("recorded_at", recordedAt);
             db.insertOrThrow("stock_check", null, values);
             db.setTransactionSuccessful();
+            return new StockCheck(expected, counted, note, recordedAt);
         } finally {
             db.endTransaction();
         }
@@ -306,8 +351,17 @@ final class FuelStore extends SQLiteOpenHelper {
         return movements(where + " ORDER BY m.recorded_at DESC, m.id DESC LIMIT " + limit, args);
     }
 
+    Movement latestFuelIssue(long assetId) {
+        List<Movement> matches = movements(
+                " WHERE m.asset_id=? AND m.kind IN (?,?) AND m.sync_error IS NULL"
+                        + " ORDER BY m.recorded_at DESC, m.id DESC LIMIT 1",
+                new String[]{Long.toString(assetId), ISSUE, OUTSIDE});
+        return matches.isEmpty() ? null : matches.get(0);
+    }
+
     Movement movement(long id) {
-        return movements(" WHERE m.id=?", new String[]{Long.toString(id)}).get(0);
+        List<Movement> matches = movements(" WHERE m.id=?", new String[]{Long.toString(id)});
+        return matches.isEmpty() ? null : matches.get(0);
     }
 
     private List<Movement> movements(String clause, String[] args) {
@@ -324,6 +378,16 @@ final class FuelStore extends SQLiteOpenHelper {
             }
         }
         return result;
+    }
+
+    static final class FuelTotals {
+        final long companyStock;
+        final long outsideStations;
+
+        FuelTotals(long companyStock, long outsideStations) {
+            this.companyStock = companyStock;
+            this.outsideStations = outsideStations;
+        }
     }
 
     static final class Storage {

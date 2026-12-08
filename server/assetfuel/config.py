@@ -1,0 +1,68 @@
+"""Server settings, read once from environment variables.
+
+Every value has a safe default for a local demonstration. Production values
+belong in the environment (or a .env file loaded by the service manager),
+never in the repository.
+"""
+from __future__ import annotations
+
+import os
+import secrets
+from dataclasses import dataclass, field
+from datetime import date
+from zoneinfo import ZoneInfo
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def _env_list(name: str) -> list[str]:
+    return [part.strip() for part in _env(name).split(",") if part.strip()]
+
+
+def _env_date(name: str) -> date | None:
+    value = _env(name)
+    return date.fromisoformat(value) if value else None
+
+
+@dataclass
+class Settings:
+    database_url: str = field(default_factory=lambda: _env("ASSET_FUEL_DATABASE_URL", "sqlite:///asset-fuel.sqlite3"))
+    secret_key: str = field(default_factory=lambda: _env("ASSET_FUEL_SECRET_KEY") or secrets.token_hex(32))
+    photo_dir: str = field(default_factory=lambda: _env("ASSET_FUEL_PHOTO_DIR", "photos"))
+    timezone: ZoneInfo = field(default_factory=lambda: ZoneInfo(_env("ASSET_FUEL_TIMEZONE", "Asia/Colombo")))
+    admin_token_hours: int = field(default_factory=lambda: int(_env("ASSET_FUEL_ADMIN_TOKEN_HOURS", "12")))
+    cors_origins: list[str] = field(default_factory=lambda: _env_list("ASSET_FUEL_CORS_ORIGINS"))
+    run_jobs: bool = field(default_factory=lambda: _env("ASSET_FUEL_RUN_JOBS", "1") == "1")
+
+    # Business Central (read only). Leave the base URL empty to switch the link off.
+    bc_odata_base: str = field(default_factory=lambda: _env("BC_ODATA_BASE"))
+    bc_auth: str = field(default_factory=lambda: _env("BC_AUTH", "basic"))  # basic | ntlm
+    bc_username: str = field(default_factory=lambda: _env("BC_USERNAME"))
+    bc_password: str = field(default_factory=lambda: _env("BC_PASSWORD"))
+    bc_item_no: str = field(default_factory=lambda: _env("BC_ITEM_NO", "800052"))
+    bc_locations_service: str = field(default_factory=lambda: _env("BC_LOCATIONS_SERVICE", "AF_Locations"))
+    bc_ledger_service: str = field(default_factory=lambda: _env("BC_LEDGER_SERVICE", "AF_ItemLedger"))
+    bc_go_live: date | None = field(default_factory=lambda: _env_date("BC_GO_LIVE"))
+    bc_ca_bundle: str = field(default_factory=lambda: _env("BC_CA_BUNDLE"))
+    bc_sync_minutes: int = field(default_factory=lambda: int(_env("BC_SYNC_MINUTES", "15")))
+
+    # Email alerts. Leave the host empty to switch email off.
+    smtp_host: str = field(default_factory=lambda: _env("SMTP_HOST"))
+    smtp_port: int = field(default_factory=lambda: int(_env("SMTP_PORT", "587")))
+    smtp_username: str = field(default_factory=lambda: _env("SMTP_USERNAME"))
+    smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD"))
+    smtp_sender: str = field(default_factory=lambda: _env("SMTP_SENDER"))
+    digest_hour: int = field(default_factory=lambda: int(_env("ASSET_FUEL_DIGEST_HOUR", "18")))
+
+    @property
+    def bc_enabled(self) -> bool:
+        return bool(self.bc_odata_base)
+
+    @property
+    def email_enabled(self) -> bool:
+        return bool(self.smtp_host and self.smtp_sender)
+
+
+settings = Settings()

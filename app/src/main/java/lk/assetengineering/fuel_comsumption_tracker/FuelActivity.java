@@ -40,14 +40,14 @@ abstract class FuelActivity extends ComponentActivity {
 
     static final int TINT = 0xffe5f2e9;
 
-    static final int COUNTER_PAPER = 0xfff5f6f1;
-    static final int COUNTER_WHITE = 0xfffffef8;
-    static final int COUNTER_INK = 0xff252b24;
-    static final int COUNTER_DIM = 0xff575f55;
-    static final int COUNTER_DEEP = 0xff1b372d;
-    static final int COUNTER_MINT = 0xffe6eee3;
-    static final int COUNTER_LINE = 0xffdcded1;
-    static final int COUNTER_GOLD = 0xffe8ad58;
+    static final int COUNTER_PAPER = 0xfff4f1ea;
+    static final int COUNTER_WHITE = 0xffffffff;
+    static final int COUNTER_INK = 0xff1f2a27;
+    static final int COUNTER_DIM = 0xff66706c;
+    static final int COUNTER_DEEP = 0xff04342c;
+    static final int COUNTER_MINT = 0xffe1f5ee;
+    static final int COUNTER_LINE = 0xffe6e2d8;
+    static final int COUNTER_GOLD = 0xffef9f27;
 
     private final Handler syncTimer = new Handler(Looper.getMainLooper());
     private final Runnable syncTick = new Runnable() {
@@ -113,7 +113,7 @@ abstract class FuelActivity extends ComponentActivity {
         field.setInputType(numeric ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL
                 : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
-        field.setTextSize(20);
+        field.setTextSize(18 * deskScale());
         field.setTextColor(INK);
         field.setHintTextColor(MUTED);
         field.setHint(hint);
@@ -220,7 +220,7 @@ abstract class FuelActivity extends ComponentActivity {
         Button button = new Button(this);
         button.setText(text);
         button.setAllCaps(false);
-        button.setTextSize(18);
+        button.setTextSize(16 * deskScale());
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setTextColor(primary ? COUNTER_DEEP : COUNTER_DEEP);
         button.setMinHeight(dp(52));
@@ -246,7 +246,7 @@ abstract class FuelActivity extends ComponentActivity {
         TextView text = new TextView(this);
         text.setText(value);
         text.setTextColor(color);
-        text.setTextSize(size);
+        text.setTextSize(size * deskScale());
         if (bold) text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return text;
     }
@@ -304,7 +304,12 @@ abstract class FuelActivity extends ComponentActivity {
         return result;
     }
 
+    private float deskScale() {
+        if (this instanceof AdminActivity) return 1f;
+        return Math.max(1f, Math.min(1.5f, getResources().getConfiguration().screenWidthDp / 1024f));
+    }
+
     final int dp(int units) {
-        return Math.round(getResources().getDisplayMetrics().density * units);
+        return Math.round(getResources().getDisplayMetrics().density * units * deskScale());
     }
 }

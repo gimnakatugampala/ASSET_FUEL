@@ -68,6 +68,15 @@ class SharedLedgerTest(unittest.TestCase):
         self.assertRegex(page, r"<td[^>]*>88</td>")
         self.assertRegex(page, r"<td[^>]*>-5</td>")
         self.assertIn("Receipt photo", page)
+        movement_path = "/office/movement/" + receipt["id"] + "?asset=tip-1"
+        detail = self.request(movement_path, AUTH).decode()
+        self.assertIn(f"src='/receipt/{receipt['id']}'", detail)
+        self.assertIn("Station A", detail)
+        self.assertIn("Actual less authorised</dt><dd>-2 L", detail)
+        self.assertIn("/?asset=tip-1#fuel-issue-history", detail)
+        with self.assertRaises(HTTPError) as denied:
+            self.request(movement_path, "Bearer " + TABLET)
+        self.assertEqual(denied.exception.code, 401)
         export = self.request("/office/export.csv", AUTH).decode("utf-8-sig")
         self.assertIn("FUEL-000002", export)
         self.assertIn("FUEL-000003", export)
@@ -85,7 +94,10 @@ class SharedLedgerTest(unittest.TestCase):
         page = self.request("/?asset=tip-1", AUTH).decode()
         asset_section = page.split("<section id='assets'>", 1)[1].split("</section>", 1)[0]
         self.assertIn("<option value='tip-1' selected>TIP-1</option>", asset_section)
-        self.assertIn("Recent fuel movements", asset_section)
+        self.assertIn("Fuel issue history", asset_section)
+        self.assertIn('href="#fuel-issue-history">Fuel issue history</a>', page)
+        self.assertIn(f"href='/office/movement/{issue['id']}?asset=tip-1'", asset_section)
+        self.assertIn(f"aria-label='Slip details for {issue['slip']}'>Slip details</a>", asset_section)
         self.assertIn(issue["slip"], asset_section)
         self.assertNotIn(outside["slip"], asset_section)
 
