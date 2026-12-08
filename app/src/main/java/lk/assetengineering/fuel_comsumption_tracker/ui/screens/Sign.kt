@@ -162,13 +162,15 @@ private fun Choices(values: List<String>, selected: String, onPick: (String) -> 
 @Composable
 fun SignedBy(tablet: Tablet, m: Movement) {
     val first = when {
+        m.kind == "purchase" || m.purchaseId != null -> "Carried by"
         m.kind == "receipt" -> "Delivered by"
         m.destType == "site" -> "Collected by"
         else -> "Requested by"
     }
     val rows = listOfNotNull(
         Triple("requested", first, listOf(m.requestedByName, m.requestedByTitle).filter { it.isNotBlank() }.joinToString(" · ")),
-        Triple("issued", if (m.kind == "receipt") "Received by" else "Issued by", "${m.recordedByName ?: ""} · Storekeeper"),
+        Triple("issued", when (m.kind) { "receipt" -> "Received by"; "purchase" -> "Bought by"; else -> "Issued by" },
+            "${m.recordedByName ?: ""} · Storekeeper"),
         if (m.certifiedByName.isNotBlank() || m.signed("certified"))
             Triple("certified", "Certified by", listOf(m.certifiedByName, m.certifiedByTitle).filter { it.isNotBlank() }.joinToString(" · ")) else null,
     )

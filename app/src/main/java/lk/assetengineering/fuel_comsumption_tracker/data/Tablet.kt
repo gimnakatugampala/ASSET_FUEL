@@ -123,31 +123,38 @@ class Tablet private constructor(context: Context) {
         return m
     }
 
-    fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?, signoff: Signoff): Movement {
+    fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?, signoff: Signoff,
+                evidence: Evidence = Evidence.NONE, purchase: Movement? = null): Movement {
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("receipt")
         val draft = Movement(id, "receipt", slip, null, null, null, null, null, null, null, null, litresMl, litresMl, expectedMl,
             null, reference.trim(), "", "", "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false)
-        val m = saveSigned(draft, signoff, base("receipt", id, slip, litresMl, time).put("reference", reference.trim())
-            .put("expected_ml", expectedMl ?: JSONObject.NULL))
+        val m = saveSigned(draft.copy(purchaseId = purchase?.id), signoff, base("receipt", id, slip, litresMl, time)
+            .put("reference", reference.trim()).put("expected_ml", expectedMl ?: JSONObject.NULL)
+            .put("purchase_id", purchase?.id ?: JSONObject.NULL), evidence)
         changed()
         return m
     }
 
     fun outside(asset: Asset, station: Station, litresMl: Long, authorisedMl: Long?, receiptNo: String, reading: String,
-                plateMismatch: Boolean, scanMethod: String, photo: File?, signoff: Signoff): Movement {
+                plateMismatch: Boolean, scanMethod: String, photo: File?, signoff: Signoff, evidence: Evidence = Evidence.NONE): Movement {
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("outside")
         val draft = Movement(id, "outside", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, station.id,
             station.label, litresMl, 0, null, authorisedMl, receiptNo.trim(), reading.trim(), "", scanMethod, plateMismatch,
             keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false)
         val m = saveSigned(draft, signoff, base("outside", id, slip, litresMl, time).put("asset_id", asset.id).put("station_id", station.id)
             .put("reference", receiptNo.trim()).put("reading", reading.trim()).put("authorised_ml", authorisedMl ?: JSONObject.NULL)
-            .put("plate_mismatch", plateMismatch).put("scan_method", scanMethod))
+            .put("plate_mismatch", plateMismatch).put("scan_method", scanMethod), evidence)
         changed()
         return m
     }
 
-    private fun saveSigned(draft: Movement, signoff: Signoff, upload: JSONObject): Movement {
+    private fun saveSigned(draft: Movement, signoff: Signoff, upload: JSONObject, evidence: Evidence = Evidence.NONE): Movement {
         val images = signoff.images
+        upload.put("amount_cents", evidence.amountCents ?: JSONObject.NULL).put("receipt_date", evidence.receiptDate.trim())
+            .put("receipt_plate", evidence.receiptPlate.trim()).put("read_litres_ml", evidence.readLitresMl ?: JSONObject.NULL)
+            .put("read_reference", evidence.readReference).put("read_amount_cents", evidence.readAmountCents ?: JSONObject.NULL)
+            .put("ocr_text", evidence.ocrText.take(4000)).put("no_photo_reason", evidence.noPhotoReason.trim())
+            .put("photo_fingerprint", evidence.fingerprint)
         val encoded = JSONObject()
         for ((role, png) in images) {
             signatureFile(draft.id, role).writeBytes(png)
@@ -158,7 +165,10 @@ class Tablet private constructor(context: Context) {
             .put("signatures", encoded)
         val m = draft.copy(requestedByName = signoff.requestedName.trim(), requestedByTitle = signoff.requestedTitle.trim(),
             certifiedByName = signoff.certifiedName.trim(), certifiedByTitle = signoff.certifiedTitle.trim(),
-            signedRoles = listOf("requested", "issued", "certified").filter { it in images }.joinToString(","))
+            signedRoles = listOf("requested", "issued", "certified").filter { it in images }.joinToString(","),
+            amountCents = evidence.amountCents, receiptDate = evidence.receiptDate.trim(), receiptPlate = evidence.receiptPlate.trim(),
+            readLitresMl = evidence.readLitresMl, readReference = evidence.readReference, noPhotoReason = evidence.noPhotoReason.trim(),
+            photoFingerprint = evidence.fingerprint, storeId = draft.storeId ?: store?.id)
         db.saveMovement(m, upload)
         return m
     }
@@ -170,9 +180,36 @@ class Tablet private constructor(context: Context) {
     fun companyName(): String = db.get("slip_company_name") ?: "ASSET ENGINEERING (PRIVATE) LIMITED"
     fun companyAddress(): String = db.get("slip_company_address") ?: "No.34, Ward Place, Colombo 07, Sri Lanka."
 
+    /** Fuel bought at a station into barrels for a store. It is in transit, not in stock, until that store receives it. */
+    fun purchase(station: Station, destination: StoreRef, litresMl: Long, receiptNo: String, note: String, photo: File?,
+                 signoff: Signoff, evidence: Evidence): Movement {
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("purchase")
+        val draft = Movement(id, "purchase", slip, null, null, null, null, null, null, station.id, station.label, litresMl, 0,
+            null, null, receiptNo.trim(), "", note.trim(), "", false, keeper?.id, keeper?.name, time, "not_needed", false, 1, null,
+            photo?.path, false, storeId = destination.id)
+        val m = saveSigned(draft, signoff, base("purchase", id, slip, litresMl, time).put("station_id", station.id)
+            .put("reference", receiptNo.trim()).put("note", note.trim()).put("dest_store_id", destination.id), evidence)
+        changed()
+        return m
+    }
+
+    /** Stores fuel can be bought for; this tablet's store first. */
+    fun stores(): List<StoreRef> {
+        val own = store?.let { StoreRef(it.id, it.code, it.name) }
+        val list = db.get("stores")?.let { JSONArray(it) }?.let { a ->
+            (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optBoolean("active", true) }
+                .map { StoreRef(it.getString("id"), it.getString("code"), it.optString("name")) }
+        } ?: emptyList()
+        return listOfNotNull(own) + list.filter { it.id != own?.id }
+    }
+
+    fun storeCode(id: String?): String = stores().firstOrNull { it.id == id }?.code ?: ""
+
     /** A receipt number already saved on this tablet for the same station. The server checks all tablets. */
-    fun receiptSeen(stationId: String, receiptNo: String): Movement? =
-        db.movements(500).firstOrNull { it.kind == "outside" && it.stationId == stationId && it.reference.equals(receiptNo.trim(), true) }
+    fun receiptSeen(stationId: String, receiptNo: String): Movement? = db.movements(500).firstOrNull {
+        (it.kind == "outside" || it.kind == "purchase") && it.pending != 2 && it.stationId == stationId &&
+            it.reference.equals(receiptNo.trim(), true)
+    }
 
     fun count(countedMl: Long, note: String): CountInfo {
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("count")
@@ -250,6 +287,7 @@ class Tablet private constructor(context: Context) {
             }
             db.applyServer(reply)
             db.set("store", reply.getJSONObject("store").toString())
+            reply.optJSONArray("stores")?.let { db.set("stores", it.toString()) }
             reply.optJSONObject("settings")?.let { s -> s.keys().forEach { key -> db.set(key, s.optString(key)) } }
             db.set("cursor", reply.optLong("cursor").toString())
             rounds++

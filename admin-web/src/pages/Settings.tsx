@@ -34,6 +34,7 @@ const GROUPS: [string, [string, string, string][]][] = [
     ["unposted_days", "Alert when a slip is still not posted in BC after", "days"],
     ["bc_unmatched_hours", "Alert when a BC GIN has no slip after", "hours"],
     ["late_upload_hours", "Alert when a slip reaches the server later than", "hours"],
+    ["transit_hours", "Alert when fuel bought for barrels is not received within", "hours"],
   ]],
 ];
 

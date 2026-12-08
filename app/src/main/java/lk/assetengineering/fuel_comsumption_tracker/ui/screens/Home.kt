@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,9 +72,14 @@ fun HomeScreen(tablet: Tablet, nav: Nav) {
                     }, fontSize = 15.sp, color = AF.Muted,
                 )
             }
+            val transit = remember(tablet.version) { tablet.store?.let { tablet.db.inTransit(it.id) } ?: emptyList() }
+            if (transit.isNotEmpty()) Card(Modifier.fillMaxWidth(), color = AF.Mint, onClick = { nav.go(Route.Receive) }) {
+                Text("In transit · ${Fuel.litresWithUnit(transit.sumOf { it.litresMl })}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
+                Text("${transit.size} purchase${if (transit.size == 1) "" else "s"} not in stock yet. Tap when it arrives.", fontSize = 15.sp, color = AF.Ink)
+            }
             if (sync.refused > 0) Banner("${sync.refused} slip(s) were not accepted by the office. Open Past slips and tell your supervisor.", Tone.Bad)
             else if (sync.lastError.isNotEmpty() && sync.waiting > 0) Banner("Offline. Keep working: slips upload when the internet is back.", Tone.Warn)
-            ListRow("station", "Outside station fuel", "Vehicle or machine filled at a fuel station", onClick = { nav.go(Route.Choose(Job.Outside)) })
+            ListRow("station", "Outside station fuel", "For a vehicle, or fuel bought into barrels", onClick = { nav.go(Route.OutsideChoice) })
             ListRow("stock", "Check stock", "Measure the tank or barrels", onClick = { nav.go(Route.Count) })
             ListRow("receipt", "Past slips", "Reprint, or ask the admin to fix one", onClick = { nav.go(Route.Slips) })
         })

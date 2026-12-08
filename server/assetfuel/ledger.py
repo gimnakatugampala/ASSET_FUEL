@@ -27,12 +27,13 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "late_upload_hours": "24",
     "bc_unmatched_hours": "24",
     "quick_litres": "20,40,60,80,100,200",
+    "transit_hours": "24",
     "slip_company_name": "ASSET ENGINEERING (PRIVATE) LIMITED",
     "slip_company_address": "No.34, Ward Place, Colombo 07, Sri Lanka.",
 }
 TEXT_SETTINGS = ("slip_company_name", "slip_company_address")
 
-SLIP_PREFIX = {"opening": "OPN", "receipt": "GRN", "issue": "GIN", "outside": "OUT", "adjustment": "ADJ", "count": "CNT"}
+SLIP_PREFIX = {"opening": "OPN", "receipt": "GRN", "issue": "GIN", "outside": "OUT", "purchase": "TR", "adjustment": "ADJ", "count": "CNT"}
 
 
 def next_revision(db: Session) -> int:

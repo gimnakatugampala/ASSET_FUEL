@@ -38,8 +38,12 @@ export function isoDay(offsetDays = 0): string {
 }
 
 export const KIND_LABEL: Record<string, string> = {
-  issue: "Fuel given", receipt: "Fuel received", outside: "Outside station", adjustment: "Adjustment", opening: "Opening stock",
+  issue: "Fuel given", receipt: "Fuel received", outside: "Outside station", purchase: "Bought for barrels", adjustment: "Adjustment", opening: "Opening stock",
 };
+
+export function rupees(cents: number | null | undefined): string {
+  return cents == null ? "" : `Rs ${(cents / 100).toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 export function target(m: { kind: string; asset_plate: string | null; dest_location_code: string | null; store_code: string | null }): string {
   if (m.asset_plate) return m.asset_plate;

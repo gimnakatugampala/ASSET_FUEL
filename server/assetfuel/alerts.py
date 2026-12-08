@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .ledger import get_setting, litres, setting_float, store_stock_ml
-from .models import Alert, Asset, BcEntry, CorrectionRequest, Movement, Reprint, StockCount, Store, User
+from .models import Alert, Asset, BcEntry, CorrectionRequest, Movement, Photo, Reprint, StockCount, Store, User
 
 RULES = {
     "tank_exceeded": "Too much for the tank",
@@ -33,7 +33,15 @@ RULES = {
     "late_upload": "Late upload",
     "inactive_asset": "Fuel to an inactive asset",
     "correction_requested": "Correction requested",
+    "no_photo": "Receipt typed in, no photo",
+    "reading_changed": "Receipt value changed by hand",
+    "photo_reused": "Photo already used",
+    "transit_loss": "Loss in transit",
+    "transit_overdue": "Purchase not received",
 }
+
+FINGERPRINT_DISTANCE = 6  # of 64 bits: the same paper photographed again still matches
+FINGERPRINT_DAYS = 120
 
 
 def _local(value: datetime) -> datetime:
@@ -77,7 +85,7 @@ def _asset_label(asset: Asset | None) -> str:
 
 
 def _place(m: Movement) -> str:
-    if m.kind == "outside":
+    if m.kind in ("outside", "purchase"):
         return f"station {m.station.name}" if m.station else "outside station"
     return m.store.code if m.store else "store"
 
@@ -115,10 +123,24 @@ def check_movement(db: Session, m: Movement) -> None:
             raise_alert(db, "late_upload", "low", f"{m.slip_no} reached the office late",
                         f"Saved {stamp}, uploaded {_local(m.received_at).strftime('%d %b %H:%M')}.", m.id, movement_id=m.id)
 
-    if m.kind == "receipt" and m.expected_ml and m.litres_ml < m.expected_ml:
+    if m.kind == "receipt" and m.purchase_id and m.expected_ml and m.litres_ml < m.expected_ml:
+        purchase = db.get(Movement, m.purchase_id)
+        raise_alert(db, "transit_loss", "high" if m.expected_ml - m.litres_ml > 20_000 else "medium",
+                    f"{litres(m.expected_ml - m.litres_ml)} L lost in transit to {m.store.code if m.store else 'the store'}",
+                    f"Bought {litres(m.expected_ml)} L ({purchase.slip_no if purchase else 'purchase'}, receipt {purchase.reference if purchase else ''}), "
+                    f"received {litres(m.litres_ml)} L on {m.slip_no}. Stock only counts what was received. Close this alert to approve the write-off.",
+                    m.id, movement_id=m.id, store_id=m.store_id)
+    elif m.kind == "receipt" and m.expected_ml and m.litres_ml < m.expected_ml:
         raise_alert(db, "short_delivery", "medium", f"{m.store.code if m.store else ''} received {litres(m.expected_ml - m.litres_ml)} L less than ordered",
                     f"Slip {m.slip_no}: {litres(m.litres_ml)} L received against {litres(m.expected_ml)} L on {m.reference or 'the order'}.",
                     m.id, movement_id=m.id, store_id=m.store_id)
+
+    if m.kind in ("outside", "purchase", "receipt"):
+        _check_receipt_evidence(db, m)
+
+    if m.kind == "purchase" and m.duplicate_receipt:
+        raise_alert(db, "duplicate_receipt", "high", f"Receipt {m.reference} recorded twice",
+                    f"Purchase {m.slip_no} uses a receipt number already saved for this station.", m.id, movement_id=m.id)
 
     if m.kind == "outside":
         if m.duplicate_receipt:
@@ -134,6 +156,50 @@ def check_movement(db: Session, m: Movement) -> None:
                         f"Receipt {litres(m.authorised_ml - m.litres_ml)} L below slip for {_asset_label(asset)}",
                         f"Authorised {litres(m.authorised_ml)} L, receipt {litres(m.litres_ml)} L ({m.reference}). Only the receipt litres count.",
                         m.id, movement_id=m.id, asset_id=m.asset_id)
+
+
+def _hamming(a: str, b: str) -> int:
+    return bin(int(a, 16) ^ int(b, 16)).count("1")
+
+
+def _check_receipt_evidence(db: Session, m: Movement) -> None:
+    """Station receipts and delivery notes: no photo, values changed after the camera read them, photo used before."""
+    what = "delivery note" if m.kind == "receipt" else "station receipt"
+    if m.no_photo_reason:
+        raise_alert(db, "no_photo", "medium", f"{m.slip_no}: {what} typed in without a photo",
+                    f"{litres(m.litres_ml)} L. Reason given: {m.no_photo_reason}", m.id, movement_id=m.id,
+                    asset_id=m.asset_id, store_id=m.store_id)
+    changes = []
+    if m.read_litres_ml is not None and m.read_litres_ml != m.litres_ml:
+        changes.append(f"litres {litres(m.read_litres_ml)} read, {litres(m.litres_ml)} saved")
+    if m.read_reference and m.read_reference.upper() != (m.reference or "").upper():
+        changes.append(f"number {m.read_reference} read, {m.reference} saved")
+    if m.read_amount_cents is not None and m.amount_cents is not None and m.read_amount_cents != m.amount_cents:
+        changes.append(f"amount Rs {m.read_amount_cents / 100:,.2f} read, Rs {m.amount_cents / 100:,.2f} saved")
+    if changes:
+        more = m.read_litres_ml is not None and m.litres_ml > m.read_litres_ml
+        raise_alert(db, "reading_changed", "high" if more else "medium", f"{m.slip_no}: {what} values changed by hand",
+                    "; ".join(changes).capitalize() + ". Compare with the photo.", m.id, movement_id=m.id,
+                    asset_id=m.asset_id, store_id=m.store_id)
+    if m.photo_fingerprint:
+        since = m.occurred_at - timedelta(days=FINGERPRINT_DAYS)
+        others = db.execute(select(Movement.id, Movement.slip_no, Movement.photo_fingerprint).where(
+            Movement.photo_fingerprint != "", Movement.id != m.id, Movement.occurred_at >= since)).all()
+        for other_id, other_slip, fingerprint in others:
+            if _hamming(fingerprint, m.photo_fingerprint) <= FINGERPRINT_DISTANCE:
+                raise_alert(db, "photo_reused", "high", f"{m.slip_no}: the same {what} photo is on {other_slip}",
+                            f"The photo matches the one saved with {other_slip}. One receipt may have been used twice.",
+                            m.id, movement_id=m.id, asset_id=m.asset_id, store_id=m.store_id)
+                break
+
+
+def check_photo_copy(db: Session, m: Movement, sha256: str) -> None:
+    """The exact same photo file uploaded for two entries."""
+    other = db.scalar(select(Photo.movement_id).where(Photo.sha256 == sha256, Photo.movement_id != m.id))
+    if other:
+        first = db.get(Movement, other)
+        raise_alert(db, "photo_reused", "high", f"{m.slip_no}: the same photo file is on {first.slip_no if first else 'another entry'}",
+                    "Two entries were saved with one photo.", m.id, movement_id=m.id, asset_id=m.asset_id, store_id=m.store_id)
 
 
 def _check_refuel(db: Session, m: Movement, asset: Asset) -> None:
@@ -213,6 +279,18 @@ def run_periodic(db: Session, now: datetime | None = None) -> None:
                         m.id, movement_id=m.id, store_id=m.store_id)
         _check_bc_missing(db, now)
     _check_typed_ratio(db, now)
+    _check_transit(db, now)
+
+
+def _check_transit(db: Session, now: datetime) -> None:
+    late = now - timedelta(hours=setting_float(db, "transit_hours"))
+    received = select(Movement.purchase_id).where(Movement.purchase_id.is_not(None))
+    for p in db.scalars(select(Movement).where(Movement.kind == "purchase", Movement.occurred_at < late,
+                                               Movement.id.not_in(received))):
+        raise_alert(db, "transit_overdue", "medium", f"{p.slip_no}: {litres(p.litres_ml)} L not received yet",
+                    f"Bought at {_place(p)} on {_local(p.occurred_at).strftime('%d %b %H:%M')}, receipt {p.reference}, "
+                    f"for {p.store.code if p.store else 'a store'}. Ask the storekeeper to record it on arrival.",
+                    p.id, movement_id=p.id, store_id=p.store_id)
 
 
 def _check_bc_missing(db: Session, now: datetime) -> None:

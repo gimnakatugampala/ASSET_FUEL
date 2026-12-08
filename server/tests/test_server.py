@@ -268,6 +268,69 @@ def test_slip_header_settings_reach_the_tablet(client, setup, admin):
     assert sync(client, setup)["settings"]["slip_company_name"] == "Asset Engineering Ltd"
 
 
+def _alerts(client, admin, rule):
+    return client.get(f"/api/v1/admin/alerts?rule={rule}", headers=admin).json()["items"]
+
+
+def outside(setup, litres, receipt, **extra):
+    data = {"id": uid(), "kind": "outside", "slip_no": f"OUT-KDW-A{uid()[:6]}", "occurred_at": at(), "litres_ml": int(litres * 1000),
+            "asset_id": setup["lorry"]["id"], "station_id": setup["station"]["id"], "reference": receipt,
+            "recorded_by": setup["keeper"]["id"]}
+    data.update(extra)
+    return data
+
+
+def test_receipt_read_by_camera_then_changed_by_hand(client, setup, admin):
+    same = outside(setup, 40, "88231", read_litres_ml=40_000, read_reference="88231", amount_cents=1_250_000,
+                   read_amount_cents=1_250_000, ocr_text="CEYPETCO\nLITRES 40.00", photo_fingerprint="0f0f0f0f0f0f0f0f")
+    raised = outside(setup, 60, "88232", read_litres_ml=40_000, read_reference="88232")
+    assert len(sync(client, setup, movements=[same, raised])["accepted"]) == 2
+    changed = _alerts(client, admin, "reading_changed")
+    assert [a["movement_id"] for a in changed] == [raised["id"]] and changed[0]["severity"] == "high"
+    detail = client.get(f"/api/v1/admin/movements/{same['id']}", headers=admin).json()
+    assert detail["movement"]["amount_cents"] == 1_250_000 and detail["ocr_text"].startswith("CEYPETCO")
+
+
+def test_no_photo_and_reused_photo_are_flagged(client, setup, admin):
+    first = outside(setup, 30, "70001", photo_fingerprint="ffff0000ffff0000")
+    again = outside(setup, 30, "70002", photo_fingerprint="ffff0000ffff0003")  # 2 bits apart: same paper
+    other = outside(setup, 30, "70003", photo_fingerprint="0123456789abcdef")
+    typed = outside(setup, 30, "70004", no_photo_reason="Camera broken")
+    bad = outside(setup, 30, "70005", photo_fingerprint="not-hex")
+    result = sync(client, setup, movements=[first, again, other, typed, bad])
+    assert result["rejected"][0]["id"] == bad["id"]
+    assert [a["movement_id"] for a in _alerts(client, admin, "photo_reused")] == [again["id"]]
+    assert [a["movement_id"] for a in _alerts(client, admin, "no_photo")] == [typed["id"]]
+
+
+def test_purchase_in_transit_then_received_with_loss(client, setup, admin):
+    purchase = {"id": uid(), "kind": "purchase", "slip_no": "TR-KDW-A00001", "occurred_at": at(30), "litres_ml": 200_000,
+                "station_id": setup["station"]["id"], "reference": "88232", "amount_cents": 6_250_000,
+                "recorded_by": setup["keeper"]["id"]}
+    before = sync(client, setup, movements=[purchase])
+    assert before["accepted"] == [purchase["id"]] and before["store"]["stock_ml"] == 1_000_000  # in transit: no stock yet
+    assert any(s["code"] == "KDW-FUEL1" for s in before["stores"])
+    from assetfuel import alerts as rules
+    with session() as db:
+        rules.run_periodic(db)
+        db.commit()
+    assert [a["movement_id"] for a in _alerts(client, admin, "transit_overdue")] == [purchase["id"]]
+
+    receipt = {"id": uid(), "kind": "receipt", "slip_no": "GRN-KDW-A00001", "occurred_at": at(), "litres_ml": 150_000,
+               "purchase_id": purchase["id"], "recorded_by": setup["keeper"]["id"]}
+    twice = dict(receipt, id=uid(), slip_no="GRN-KDW-A00002")
+    after = sync(client, setup, movements=[receipt, twice])
+    assert after["accepted"] == [receipt["id"]] and "already received" in after["rejected"][0]["reason"]
+    assert after["store"]["stock_ml"] == 1_150_000
+    loss = _alerts(client, admin, "transit_loss")
+    assert len(loss) == 1 and loss[0]["title"].startswith("50 L lost in transit")
+    detail = client.get(f"/api/v1/admin/movements/{purchase['id']}", headers=admin).json()
+    assert detail["delivery"]["id"] == receipt["id"]
+    dup = dict(purchase, id=uid(), slip_no="TR-KDW-A00002", occurred_at=at())
+    sync(client, setup, movements=[dup])
+    assert [a["movement_id"] for a in _alerts(client, admin, "duplicate_receipt")] == [dup["id"]]
+
+
 # ---------------------------------------------------------------- Business Central
 
 class FakeBc:

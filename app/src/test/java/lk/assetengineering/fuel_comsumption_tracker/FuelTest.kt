@@ -1,7 +1,9 @@
 package lk.assetengineering.fuel_comsumption_tracker
 
 import lk.assetengineering.fuel_comsumption_tracker.core.EscPos
+import lk.assetengineering.fuel_comsumption_tracker.core.Fingerprint
 import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
+import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptReader
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,5 +112,61 @@ class FuelTest {
     fun slipDatesUseColomboTime() {
         // 2026-12-08 20:00 UTC is 9 December, 01:30 in Colombo.
         assertEquals("09/12/2026", Fuel.date(1_796_760_000_000L))
+    }
+
+    @Test
+    fun readsAStationReceipt() {
+        val r = ReceiptReader.read("""
+            CEYLON PETROLEUM CORPORATION
+            CEYPETCO FILLING STATION
+            Receipt No: 88231
+            Date: 23/11/2026 09:12
+            Vehicle No: LN-3374
+            Price/L: 283.00
+            Qty: 40.00 L
+            TOTAL Rs. 11,320.00
+        """.trimIndent())
+        assertEquals(40_000L, r.litresMl)
+        assertEquals(1_132_000L, r.amountCents)
+        assertEquals("88231", r.number)
+        assertEquals("23/11/2026 09:12", r.date)
+        assertEquals("LN-3374", r.plate)
+    }
+
+    @Test
+    fun readsAnotherReceiptLayout() {
+        val r = ReceiptReader.read("Lanka IOC PLC\nBill No 000452\nDate 2026-11-23 14:05\nVeh No WP CAB-1234\nRate 283.00\nVolume(L) 30.50\nAmount 8631.50")
+        assertEquals(30_500L, r.litresMl)
+        assertEquals(863_150L, r.amountCents)
+        assertEquals("000452", r.number)
+        assertEquals("23/11/2026 14:05", r.date)
+        assertEquals("CAB-1234", r.plate)
+    }
+
+    @Test
+    fun readsADeliveryNoteAndMissingValues() {
+        val r = ReceiptReader.read("DELIVERY NOTE\nD/N No: DN-88310\nDiesel 6,600 Ltrs")
+        assertEquals(6_600_000L, r.litresMl)
+        assertEquals("DN-88310", r.number)
+        assertNull(r.amountCents)
+        assertFalse(ReceiptReader.read("blurred").found)
+    }
+
+    @Test
+    fun photoFingerprintsMatchNearCopies() {
+        val gray = IntArray(72) { (it * 37) % 255 }
+        val a = Fingerprint.of(gray)
+        val b = Fingerprint.of(gray.copyOf().also { it[0] = 254 })
+        assertEquals(16, a.length)
+        assertTrue(Fingerprint.same(a, b))
+        assertFalse(Fingerprint.same(a, Fingerprint.of(IntArray(72) { 255 - (it * 37) % 255 })))
+        assertEquals(64, Fingerprint.distance("0000000000000000", "ffffffffffffffff"))
+    }
+
+    @Test
+    fun rupeesAndPurchaseSlips() {
+        assertEquals("11,320.00", Fuel.rupees(1_132_000))
+        assertEquals(1_250_050L, Fuel.parseCents("12,500.50"))
+        assertEquals("TR-KDW-FUEL1-A00007", Fuel.slipNo("purchase", "KDW-FUEL1", "A", 7))
     }
 }

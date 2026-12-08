@@ -54,10 +54,16 @@ object SlipPrinter {
                 m.authorisedMl?.let { out.add("Authorised" to Fuel.litresWithUnit(it)) }
             }
             "receipt" -> {
-                if (m.reference.isNotBlank()) out.add("PO / delivery note" to m.reference)
-                m.expectedMl?.let { out.add("Ordered" to Fuel.litresWithUnit(it)) }
+                if (m.reference.isNotBlank()) out.add((if (m.purchaseId != null) "Purchase" else "PO / delivery note") to m.reference)
+                m.expectedMl?.let { out.add((if (m.purchaseId != null) "Bought" else "Ordered") to Fuel.litresWithUnit(it)) }
+            }
+            "purchase" -> {
+                out.add("Station" to (m.stationName ?: ""))
+                out.add("Receipt no." to m.reference)
+                out.add("Status" to "In transit")
             }
         }
+        m.amountCents?.let { out.add("Amount" to "Rs ${Fuel.rupees(it)}") }
         if (m.reading.isNotBlank()) out.add("Km / hours" to m.reading)
         if (m.note.isNotBlank()) out.add("Note" to m.note)
         if (m.requestedByName.isNotBlank()) {
@@ -102,12 +108,17 @@ object SlipPrinter {
                 if (m.assetOwnership == "rented") " (rented)" else "")
         }
         if (m.reading.isNotBlank()) remarks.add("${if (m.assetKind == "machine") "Hours" else "Meter"} ${m.reading}")
-        if (m.kind == "outside") {
+        if (m.kind == "outside" || m.kind == "purchase") {
             remarks.add("Station ${m.stationName ?: ""}")
-            remarks.add("Station receipt ${m.reference}")
+            remarks.add("Station receipt ${m.reference}${if (m.receiptDate.isNotBlank()) ", ${m.receiptDate}" else ""}")
             m.authorisedMl?.let { remarks.add("Authorised ${Fuel.litresWithUnit(it)}") }
+            if (m.receiptPlate.isNotBlank() && m.kind == "outside") remarks.add("Plate on receipt ${m.receiptPlate}")
         }
-        m.expectedMl?.let { remarks.add("Delivery note ${Fuel.litresWithUnit(it)}") }
+        m.amountCents?.let { remarks.add("Amount Rs ${Fuel.rupees(it)}") }
+        if (m.kind == "purchase") remarks.add("In transit. Not in stock until received.")
+        if (m.purchaseId != null) m.expectedMl?.let { remarks.add("Bought ${Fuel.litresWithUnit(it)}, received ${Fuel.litresWithUnit(m.litresMl)}") }
+        else m.expectedMl?.let { remarks.add("Delivery note ${Fuel.litresWithUnit(it)}") }
+        if (m.noPhotoReason.isNotBlank()) remarks.add("No photo: ${m.noPhotoReason}")
         if (remarks.isNotEmpty()) {
             out.add(Part.Plain("Remarks:"))
             remarks.forEach { out.add(Part.Line("", it)) }
@@ -115,12 +126,14 @@ object SlipPrinter {
         }
         val day = Fuel.date(m.occurredAt)
         val first = when {
+            m.kind == "purchase" || m.purchaseId != null -> "Carried by"
             m.kind == "receipt" -> "Delivered by"
             m.destType == "site" -> "Collected by"
             else -> "Requested by"
         }
         out.add(Part.SignOff(first, m.requestedByName, m.requestedByTitle, signature("requested"), m.signed("requested"), day))
-        out.add(Part.SignOff(if (m.kind == "receipt") "Received by" else "Issued by", m.recordedByName ?: "", "Storekeeper",
+        out.add(Part.SignOff(when (m.kind) { "receipt" -> "Received by"; "purchase" -> "Bought by"; else -> "Issued by" },
+            m.recordedByName ?: "", "Storekeeper",
             signature("issued"), m.signed("issued"), day))
         if (m.certifiedByName.isNotBlank() || m.signed("certified")) {
             out.add(Part.SignOff("Certified by", m.certifiedByName, m.certifiedByTitle, signature("certified"), m.signed("certified"), day))

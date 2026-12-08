@@ -242,15 +242,17 @@ fun SavedScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) 
     val what = when (m.kind) {
         "issue" -> "${Fuel.litresWithUnit(m.litresMl)} given to ${m.target}"
         "receipt" -> "${Fuel.litresWithUnit(m.litresMl)} added to the store"
+        "purchase" -> "${Fuel.litresWithUnit(m.litresMl)} in transit to ${tablet.storeCode(m.storeId).ifEmpty { "the store" }}"
         else -> "${Fuel.litresWithUnit(m.litresMl)} for ${m.target} at ${m.stationName ?: "the station"}"
     }
     Screen("Saved", onHome = { nav.home() }) {
         TwoColumns(left = {
             Spacer(Modifier.weight(1f))
-            Heading(if (m.kind == "receipt") "Fuel received" else if (m.kind == "outside") "Outside fuel saved" else "Fuel issued")
+            Heading(when (m.kind) { "receipt" -> "Fuel received"; "outside" -> "Outside fuel saved"; "purchase" -> "Purchase saved"; else -> "Fuel issued" })
             Banner(what, Tone.Ok)
             Hint("Slip ${m.slipNo}")
             if (m.kind == "outside") Hint("Added to the ${if (m.assetKind == "machine") "machine" else "vehicle"} history. Store stock is unchanged.")
+            else if (m.kind == "purchase") Hint("Company stock purchase. Stock goes up when the store receives it with Add fuel.")
             else Card(Modifier.fillMaxWidth()) { Text("Stock now ${Fuel.litresWithUnit(tablet.stockMl())}", fontSize = 22.sp, fontWeight = FontWeight.Medium) }
             if (m.kind == "outside" && m.authorisedMl != null && m.litresMl < m.authorisedMl)
                 Banner("${Fuel.litresWithUnit(m.authorisedMl - m.litresMl)} below the authorised litres. The admin will see it.", Tone.Warn)

@@ -113,3 +113,9 @@ a { color: var(--green); }
 .signature { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .signature img, .signature .unsigned { width: 100%; aspect-ratio: 3 / 1; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
 .signature .unsigned { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
+.readsaved { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+.readsaved th, .readsaved td { text-align: left; padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.readsaved th { color: var(--muted); font-weight: 500; }
+.readsaved tr.changed td { background: #fbf1e1; color: #8a5a12; font-weight: 600; }
+button.link { background: none; border: 0; padding: 8px 0 0; color: var(--green, #0f6b55); font-size: 14px; cursor: pointer; }
+.ocr { white-space: pre-wrap; font-size: 12px; background: #f7f5ef; border-radius: 8px; padding: 10px; margin: 8px 0 0; max-height: 260px; overflow: auto; }

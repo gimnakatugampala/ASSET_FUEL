@@ -146,7 +146,9 @@ class Station(Revisioned, Base):
 class Movement(Base):
     """One physical fuel event, written once by a tablet (or by an admin approval).
 
-    kinds: opening, receipt, issue, outside, adjustment
+    kinds: opening, receipt, issue, outside, purchase, adjustment
+    A purchase is fuel bought at a station for barrels: it is "in transit" (no stock change) until the
+    destination store receives it with a receipt that points back to it (purchase_id).
     Store stock = sum(store_delta_ml). Asset fuel = sum(asset_delta_ml).
     Corrections never edit a row; they add an `adjustment` row linked by `corrects_id`.
     """
@@ -185,6 +187,18 @@ class Movement(Base):
     certified_by_name: Mapped[str] = mapped_column(String(80), default="")
     certified_by_title: Mapped[str] = mapped_column(String(40), default="")
     signed_roles: Mapped[str] = mapped_column(String(40), default="")  # e.g. "requested,issued"
+    # Station receipt details. read_* is what the camera read before the storekeeper checked it,
+    # kept so the office can see when a value was changed by hand.
+    amount_cents: Mapped[int | None] = mapped_column(BigInteger)
+    receipt_date: Mapped[str] = mapped_column(String(30), default="")
+    receipt_plate: Mapped[str] = mapped_column(String(20), default="")
+    read_litres_ml: Mapped[int | None] = mapped_column(BigInteger)
+    read_reference: Mapped[str] = mapped_column(String(80), default="")
+    read_amount_cents: Mapped[int | None] = mapped_column(BigInteger)
+    ocr_text: Mapped[str] = mapped_column(Text, default="")
+    no_photo_reason: Mapped[str] = mapped_column(String(200), default="")
+    photo_fingerprint: Mapped[str] = mapped_column(String(16), default="", index=True)  # 64-bit difference hash, hex
+    purchase_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"), index=True)  # receipt of a purchase
     # Business Central status. Linking changes status only, never litres.
     erp_status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | posted | not_needed
     erp_document_no: Mapped[str | None] = mapped_column(String(40))
@@ -196,6 +210,7 @@ class Movement(Base):
     asset: Mapped[Asset | None] = relationship()
     station: Mapped[Station | None] = relationship()
     recorder: Mapped[User | None] = relationship()
+    device: Mapped["Device | None"] = relationship()
 
     __table_args__ = (Index("ix_movement_asset_time", "asset_id", "occurred_at"),)
 
