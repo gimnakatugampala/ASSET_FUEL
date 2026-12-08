@@ -13,7 +13,8 @@ export interface Asset { id: string; code: string; kind: "vehicle" | "machine"; 
 export interface Location { code: string; name: string; active: boolean; from_bc: boolean; receives_barrels: boolean }
 export interface Station { id: string; name: string; branch: string; bc_vendor_no: string; active: boolean }
 export type Kind = "opening" | "receipt" | "issue" | "outside" | "adjustment";
-export interface Movement { id: string; kind: Kind; slip_no: string; store_id: string | null; store_code: string | null; dest_type: "asset" | "site" | null; asset_id: string | null; asset_plate: string | null; asset_kind: string | null; asset_ownership: string | null; dest_location_code: string | null; station_id: string | null; station_name: string | null; litres_ml: number; store_delta_ml: number; asset_delta_ml: number; expected_ml: number | null; authorised_ml: number | null; reference: string; reading: string; note: string; scan_method: string; plate_mismatch: boolean; corrects_id: string | null; recorded_by: string | null; recorded_by_name: string | null; device_id: string | null; occurred_at: number; received_at: number; duplicate_receipt: boolean; has_photo: boolean; erp_status: "pending" | "posted" | "not_needed"; erp_document_no: string | null; erp_linked_by: string | null; erp_posted_at: number | null }
+export interface Movement { id: string; kind: Kind; slip_no: string; store_id: string | null; store_code: string | null; dest_type: "asset" | "site" | null; asset_id: string | null; asset_plate: string | null; asset_kind: string | null; asset_ownership: string | null; dest_location_code: string | null; station_id: string | null; station_name: string | null; litres_ml: number; store_delta_ml: number; asset_delta_ml: number; expected_ml: number | null; authorised_ml: number | null; reference: string; reading: string; note: string; scan_method: string; plate_mismatch: boolean; corrects_id: string | null; recorded_by: string | null; recorded_by_name: string | null; device_id: string | null; occurred_at: number; received_at: number; duplicate_receipt: boolean; has_photo: boolean; erp_status: "pending" | "posted" | "not_needed"; erp_document_no: string | null; erp_linked_by: string | null; erp_posted_at: number | null; requested_by_name: string; requested_by_title: string; certified_by_name: string; certified_by_title: string; signatures: SignatureRole[] }
+export type SignatureRole = "requested" | "issued" | "certified";
 export interface Alert { id: string; rule: string; severity: "high" | "medium" | "low"; title: string; detail: string; movement_id: string | null; store_id: string | null; asset_id: string | null; count_id: string | null; correction_id: string | null; bc_entry_no: number | null; status: "open" | "resolved"; created_at: number; resolved_at: number | null; resolution: string }
 export interface Count { id: string; slip_no: string; store_id: string; store_code: string | null; store_name?: string; expected_ml: number; counted_ml: number; difference_ml: number; note: string; status: string; occurred_at: number; decision_reason: string; server_stock_ml: number; counted_by_name?: string | null }
 export interface Correction { id: string; movement_id: string; slip_no: string | null; original_ml: number | null; proposed_ml: number; reason: string; status: string; requested_at: number; decision_note: string; requested_by_name?: string | null; effective_ml?: number; movement: Movement }
@@ -90,6 +91,11 @@ export async function download(method: string, path: string, filename: string, b
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+export async function signatureUrl(movementId: string, role: SignatureRole): Promise<string> {
+  const blob = await request<Blob>("GET", `/admin/movements/${movementId}/signatures/${role}`, undefined, true);
+  return URL.createObjectURL(blob);
 }
 
 export async function photoUrl(movementId: string): Promise<string> {

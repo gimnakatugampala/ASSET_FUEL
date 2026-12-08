@@ -1,6 +1,8 @@
 """Tablet API: enrolment, two-way sync, receipt photos, asset history."""
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import re
 from datetime import datetime, timedelta, timezone
@@ -16,8 +18,8 @@ from ..config import settings
 from ..db import get_db
 from ..deps import current_device
 from ..ledger import (all_settings, audit, content_hash, ms_to_dt, next_revision, store_stock_ml)
-from ..models import (Asset, CorrectionRequest, Device, EnrollCode, Location, Movement, Photo, Reprint, Station,
-                      StockCount, Store, User)
+from ..models import (Asset, CorrectionRequest, Device, EnrollCode, Location, Movement, Photo, Reprint, Signature,
+                      Station, StockCount, Store, User)
 from ..security import new_device_token, token_hash
 
 router = APIRouter(prefix="/api/v1/tablet", tags=["tablet"])
@@ -25,6 +27,11 @@ router = APIRouter(prefix="/api/v1/tablet", tags=["tablet"])
 ID = re.compile(r"^[a-f0-9]{32}$")
 MAX_ML = 50_000_000  # 50,000 L: larger than any single delivery in the ledger
 MAX_PHOTO = 4 * 1024 * 1024
+MAX_SIGNATURE = 120 * 1024
+SIGNATURE_ROLES = ("requested", "issued", "certified")
+PNG = b"\x89PNG\r\n\x1a\n"
+TABLET_SETTINGS = ("quick_litres", "max_issue_l_vehicle", "max_issue_l_machine", "refuel_hours",
+                   "slip_company_name", "slip_company_address")
 
 
 class EnrollIn(BaseModel):
@@ -50,6 +57,11 @@ class MovementIn(BaseModel):
     note: str = Field(default="", max_length=250)
     scan_method: str = Field(default="", max_length=10)
     plate_mismatch: bool = False
+    requested_by_name: str = Field(default="", max_length=80)
+    requested_by_title: str = Field(default="", max_length=40)
+    certified_by_name: str = Field(default="", max_length=80)
+    certified_by_title: str = Field(default="", max_length=40)
+    signatures: dict[str, str] = Field(default_factory=dict)  # role -> base64 PNG
 
 
 class CountIn(BaseModel):
@@ -125,6 +137,21 @@ def _user(db: Session, user_id: str | None, store: Store) -> User | None:
     return u
 
 
+def _signatures(data: MovementIn) -> dict[str, bytes]:
+    images: dict[str, bytes] = {}
+    for role, encoded in data.signatures.items():
+        if role not in SIGNATURE_ROLES:
+            raise Rejected("Unknown signature")
+        try:
+            png = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise Rejected("A signature could not be read") from error
+        if not png.startswith(PNG) or len(png) > MAX_SIGNATURE:
+            raise Rejected("A signature could not be read")
+        images[role] = png
+    return images
+
+
 def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement | None:
     """Returns the new row, or None when the same record was already accepted."""
     _check_id(data.id)
@@ -139,6 +166,7 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
     if db.scalar(select(Movement.id).where(Movement.slip_no == data.slip_no)):
         raise Rejected(f"Slip number {data.slip_no} is already used")
     user = _user(db, data.recorded_by, store)
+    images = _signatures(data)
     occurred = ms_to_dt(data.occurred_at)
     now = datetime.now(timezone.utc)
     if occurred > now + timedelta(minutes=10):
@@ -146,7 +174,10 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
     m = Movement(id=data.id, kind=data.kind, slip_no=data.slip_no, store_id=store.id, litres_ml=data.litres_ml,
                  reference=data.reference.strip(), reading=data.reading.strip(), note=data.note.strip(),
                  scan_method=data.scan_method, recorded_by=user.id if user else None, device_id=device.id,
-                 occurred_at=occurred, received_at=now, content_hash=digest)
+                 occurred_at=occurred, received_at=now, content_hash=digest,
+                 requested_by_name=data.requested_by_name.strip(), requested_by_title=data.requested_by_title.strip(),
+                 certified_by_name=data.certified_by_name.strip(), certified_by_title=data.certified_by_title.strip(),
+                 signed_roles=",".join(r for r in SIGNATURE_ROLES if r in images))
     if data.kind == "receipt":
         m.store_delta_ml = data.litres_ml
         m.expected_ml = data.expected_ml
@@ -183,6 +214,9 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
         raise Rejected("Unknown entry type")
     m.revision = next_revision(db)
     db.add(m)
+    db.flush()
+    for role, png in images.items():
+        db.add(Signature(movement_id=m.id, role=role, png=png, sha256=hashlib.sha256(png).hexdigest()))
     db.flush()
     db.refresh(m)
     alerts.check_movement(db, m)
@@ -298,7 +332,7 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         "movements": [serialize.movement(m, names) for m in movements],
         "counts": [serialize.count(c) for c in counts],
         "corrections": [serialize.correction(c) for c in corrections],
-        "settings": {k: v for k, v in all_settings(db).items() if k in ("quick_litres", "max_issue_l_vehicle", "max_issue_l_machine", "refuel_hours")},
+        "settings": {k: v for k, v in all_settings(db).items() if k in TABLET_SETTINGS},
     }
 
 

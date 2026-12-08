@@ -84,7 +84,8 @@ def export_movements(rows: list[Movement]) -> bytes:
     sheet = book.active
     sheet.title = "Fuel movements"
     head = ["Date and time", "Slip", "Type", "Store", "Vehicle / machine / site", "Ownership", "Station",
-            "Litres", "Store change (L)", "Reference", "Reading", "Storekeeper", "BC status", "BC document"]
+            "Litres", "Store change (L)", "Reference", "Reading", "Storekeeper", "Driver / received by", "Signed", "BC status",
+            "BC document"]
     sheet.append(head)
     for cell in sheet[1]:
         cell.font = Font(bold=True, color="FFFFFF")
@@ -96,9 +97,10 @@ def export_movements(rows: list[Movement]) -> bytes:
         sheet.append([when, m.slip_no, kinds.get(m.kind, m.kind), m.store.code if m.store else "", target,
                       (m.asset.ownership.title() if m.asset else ""), m.station.name if m.station else "",
                       float(litres(m.litres_ml) or 0), float(litres(m.store_delta_ml) or 0), m.reference, m.reading,
-                      m.recorder.name if m.recorder else "", m.erp_status, m.erp_document_no or ""])
+                      m.recorder.name if m.recorder else "", m.requested_by_name,
+                      "Yes" if "requested" in (m.signed_roles or "") else "", m.erp_status, m.erp_document_no or ""])
         sheet.cell(sheet.max_row, 1).number_format = "yyyy-mm-dd hh:mm"
-    for column, width in zip("ABCDEFGHIJKLMN", (18, 22, 16, 12, 24, 11, 20, 9, 14, 16, 10, 16, 10, 14)):
+    for column, width in zip("ABCDEFGHIJKLMNOP", (18, 22, 16, 12, 24, 11, 20, 9, 14, 16, 10, 16, 20, 8, 10, 14)):
         sheet.column_dimensions[column].width = width
     out = io.BytesIO()
     book.save(out)

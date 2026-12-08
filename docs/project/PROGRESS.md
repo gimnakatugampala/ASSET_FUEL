@@ -2,6 +2,13 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22`.
 
+## 2026-12-08 (night)
+- Tablet app built on the PC with no errors; 9 unit tests passed.
+- Signatures added (asked by the user with a photo of paper GIN 15030): a signing step at the end of Give fuel, Add fuel and Outside fuel; the slip prints in the paper GIN layout with the signatures; the server keeps them (38 tests pass) and the admin app shows them on each entry. Excel export has "Driver / received by" and "Signed" columns.
+- Tablet app rewritten in Kotlin + Jetpack Compose (`app/`): enrolment with a code, PIN sign-in that works offline, Give fuel (QR or search, litres keypad with quick amounts, confirm, saved and auto-print), Add fuel, Outside station fuel with receipt photo, Check stock, Past slips with upload status, Ask admin to fix, asset history, printer settings.
+- Works offline: every entry goes to a local queue and uploads when the network is back; photos upload after the entry is accepted. Stock on screen is server stock plus entries not yet uploaded.
+- Not compiled in the cloud (Android SDK downloads are blocked there). It is built and unit-tested on the PC.
+
 ## 2026-12-08 (evening)
 - Admin web app built in `admin-web/` (React 19 + Vite + TypeScript, no UI library). It covers every admin screen in SCOPE.md: Live, Alerts (with count and correction reviews), ERP queue and linking, and Setup (vehicles, machines, import, QR labels, stores and tablet codes, people and PINs, stations, locations, reports and Excel export, alert rules, account). It type-checks, builds, and was checked against a demo server with Playwright (no console errors).
 - Server: sign-in by work email or user name. Added count and correction detail endpoints. Plates keep their hyphen (LN-3374); "LN 3374" and "ln3374" are treated as the same plate. 36 tests pass.
@@ -24,5 +31,5 @@ Newest first. Branch: `claude/project-thread-kg8j22`.
 - In progress: new server in `server/assetfuel/` (config, database, tables, security, ledger rules, alert rules done; API, BC read link, email, labels, Excel next).
 
 ## Next
-1. Tablet: Compose screens, sync with the new server, thermal printing (needs a build on the PC).
+1. Tablet: build on the PC, fix compile errors, try it on a tablet with the server and a printer.
 2. Pilot: install the server where it can reach BC, publish BC pages 15 and 38, enrol the pilot tablet.

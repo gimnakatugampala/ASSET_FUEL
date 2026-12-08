@@ -55,6 +55,9 @@ def movement(m: Movement, names: dict[str, str] | None = None) -> dict:
         "device_id": m.device_id, "occurred_at": dt_to_ms(m.occurred_at), "received_at": dt_to_ms(m.received_at),
         "duplicate_receipt": m.duplicate_receipt, "has_photo": m.has_photo, "erp_status": m.erp_status,
         "erp_document_no": m.erp_document_no, "erp_linked_by": m.erp_linked_by, "erp_posted_at": dt_to_ms(m.erp_posted_at),
+        "requested_by_name": m.requested_by_name, "requested_by_title": m.requested_by_title,
+        "certified_by_name": m.certified_by_name, "certified_by_title": m.certified_by_title,
+        "signatures": [r for r in (m.signed_roles or "").split(",") if r],
     }
 
 

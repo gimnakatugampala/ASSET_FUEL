@@ -2,8 +2,8 @@
 <resources>
 
     <style name="Theme.FUEL_COMSUMPTION_TRACKER" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">#14634F</item>
+        <item name="android:colorAccent">#0F6B55</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowBackground">#F3F4EF</item>
+        <item name="android:windowBackground">#F3F0E8</item>
     </style>
 </resources>

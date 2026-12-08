@@ -19,10 +19,10 @@ from .. import alerts, bc, excel, labels, serialize
 from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
-from ..ledger import (DEFAULT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
+from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
                       next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
 from ..models import (Alert, Asset, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
-                      Movement, Photo, Setting, Station, StockCount, Store, User)
+                      Movement, Photo, Setting, Signature, Station, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -148,6 +148,14 @@ class ErpLinkIn(BaseModel):
     document_no: str = Field(default="", max_length=40)
     not_needed: bool = False
     note: str = Field(default="", max_length=200)
+
+
+@router.get("/movements/{movement_id}/signatures/{role}")
+def movement_signature(movement_id: str, role: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    signature = db.get(Signature, (movement_id, role))
+    if signature is None:
+        raise HTTPException(404, "No signature")
+    return Response(signature.png, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/movements/{movement_id}/erp")
@@ -806,7 +814,9 @@ def put_settings(body: dict[str, str], user: User = Depends(admin_user), db: Ses
         raise HTTPException(400, f"Unknown setting: {', '.join(unknown)}")
     for key, value in body.items():
         value = str(value).strip()[:250]
-        if key == "quick_litres":
+        if key in TEXT_SETTINGS:
+            value = value[:120]
+        elif key == "quick_litres":
             parts = [p.strip() for p in value.split(",") if p.strip()]
             if not parts or len(parts) > 8 or not all(p.replace(".", "", 1).isdigit() for p in parts):
                 raise HTTPException(400, "Quick litres: up to 8 numbers separated by commas")
