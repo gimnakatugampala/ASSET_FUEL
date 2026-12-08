@@ -34,6 +34,14 @@ data class Movement(
     val requestedByName: String = "", val requestedByTitle: String = "",
     val certifiedByName: String = "", val certifiedByTitle: String = "",
     val signedRoles: String = "",
+    // Station receipt or delivery note: what was saved, what the camera read, and the photo's fingerprint.
+    val amountCents: Long? = null, val receiptDate: String = "", val receiptPlate: String = "",
+    val readLitresMl: Long? = null, val readReference: String = "", val noPhotoReason: String = "",
+    val photoFingerprint: String = "",
+    /** The store the entry belongs to; for a purchase, the store the fuel is going to. */
+    val storeId: String? = null,
+    /** On a receipt: the purchase in transit that arrived. */
+    val purchaseId: String? = null,
 ) {
     fun signed(role: String): Boolean = role in signedRoles.split(",")
 
@@ -44,6 +52,7 @@ data class Movement(
             "issue" -> "GOODS ISSUED NOTE"
             "receipt" -> "GOODS RECEIVED NOTE"
             "outside" -> "OUTSIDE STATION FUEL"
+            "purchase" -> "FUEL PURCHASE - IN TRANSIT"
             "opening" -> "OPENING STOCK"
             else -> "STOCK ADJUSTMENT"
         }
@@ -69,5 +78,25 @@ class Signoff(
 
     companion object {
         val NONE = Signoff("", "", null, null)
+    }
+}
+
+/** A store fuel can be sent to, for purchases into barrels. */
+data class StoreRef(val id: String, val code: String, val name: String)
+
+/** The evidence behind a station receipt or delivery note entry. */
+class Evidence(
+    val amountCents: Long? = null,
+    val receiptDate: String = "",
+    val receiptPlate: String = "",
+    val readLitresMl: Long? = null,
+    val readReference: String = "",
+    val readAmountCents: Long? = null,
+    val ocrText: String = "",
+    val noPhotoReason: String = "",
+    val fingerprint: String = "",
+) {
+    companion object {
+        val NONE = Evidence()
     }
 }

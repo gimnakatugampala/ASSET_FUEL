@@ -58,6 +58,9 @@ def movement(m: Movement, names: dict[str, str] | None = None) -> dict:
         "requested_by_name": m.requested_by_name, "requested_by_title": m.requested_by_title,
         "certified_by_name": m.certified_by_name, "certified_by_title": m.certified_by_title,
         "signatures": [r for r in (m.signed_roles or "").split(",") if r],
+        "amount_cents": m.amount_cents, "receipt_date": m.receipt_date, "receipt_plate": m.receipt_plate,
+        "read_litres_ml": m.read_litres_ml, "read_reference": m.read_reference, "read_amount_cents": m.read_amount_cents,
+        "no_photo_reason": m.no_photo_reason, "photo_fingerprint": m.photo_fingerprint, "purchase_id": m.purchase_id,
     }
 
 

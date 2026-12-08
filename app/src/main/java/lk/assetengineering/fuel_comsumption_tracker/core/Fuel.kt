@@ -58,6 +58,7 @@ object Fuel {
             "issue" -> "GIN"
             "receipt" -> "GRN"
             "outside" -> "OUT"
+            "purchase" -> "TR"
             "count" -> "CNT"
             else -> "ADJ"
         }
@@ -103,6 +104,13 @@ object Fuel {
 
     fun time(ms: Long): String = format("HH:mm", ms)
     fun date(ms: Long): String = format("dd/MM/yyyy", ms)
+
+    /** "12,500.00" from cents; "" when unknown. */
+    fun rupees(cents: Long?): String = if (cents == null) "" else "%,.2f".format(Locale.US, cents / 100.0)
+
+    /** Cents from what was typed ("12500", "12,500.50"); null when empty or not a number. */
+    fun parseCents(text: String): Long? = text.replace(",", "").trim().toBigDecimalOrNull()
+        ?.movePointRight(2)?.setScale(0, java.math.RoundingMode.HALF_UP)?.toLong()?.takeIf { it >= 0 }
     fun dateTime(ms: Long): String = format("dd MMM yyyy, HH:mm", ms)
 
     /** "10:42" today, "Mon 10:42" this week, "23 Nov 10:42" before that. */

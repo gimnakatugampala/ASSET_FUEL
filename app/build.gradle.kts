@@ -13,8 +13,8 @@ android {
         applicationId = "lk.assetengineering.fuel_comsumption_tracker"
         minSdk = 26  // PBKDF2WithHmacSHA256 for offline PIN checks
         targetSdk = 37
-        versionCode = 3
-        versionName = "2.0"
+        versionCode = 4
+        versionName = "2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -39,6 +39,8 @@ android {
 dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // On-device text recognition for station receipts and delivery notes (model bundled, works offline)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

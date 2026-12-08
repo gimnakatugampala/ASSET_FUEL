@@ -20,6 +20,7 @@ enum class Party(val label: String, val titles: List<String>) {
     Driver("Driver (requested by)", listOf("Driver", "Operator")),
     Collector("Collected by", listOf("Driver", "Site supervisor", "Helper")),
     Delivery("Delivered by", listOf("Bowser driver", "Supplier")),
+    Carrier("Carried by (driver)", listOf("Driver", "Helper")),
 }
 
 sealed interface Route {
@@ -36,6 +37,8 @@ sealed interface Route {
     data class Saved(val movementId: String) : Route
     data object Receive : Route
     data class Outside(val asset: Asset, val method: String) : Route
+    data object OutsideChoice : Route
+    data object Purchase : Route
     data object Count : Route
     data object Slips : Route
     data class Slip(val movementId: String) : Route

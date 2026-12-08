@@ -2,6 +2,10 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22`.
 
+## 2026-12-08 (late night)
+- Receipt scanning: the tablet reads station receipts and delivery notes (ML Kit, offline) and fills the form for checking. "Photo already used" and "typed in, no photo" checks. Fuel bought into barrels is tracked in transit to a store and received with any loss flagged.
+- Server: 5 new alert rules (no photo, value changed by hand, photo reused, loss in transit, purchase not received). 41 tests pass. Admin app shows camera-read vs saved values, the text read, purchase and delivery links.
+
 ## 2026-12-08 (night)
 - Tablet app built on the PC with no errors; 9 unit tests passed.
 - Signatures added (asked by the user with a photo of paper GIN 15030): a signing step at the end of Give fuel, Add fuel and Outside fuel; the slip prints in the paper GIN layout with the signatures; the server keeps them (38 tests pass) and the admin app shows them on each entry. Excel export has "Driver / received by" and "Signed" columns.

@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -40,7 +42,9 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.screens.FoundScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HistoryScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HomeScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.LitresScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideChoiceScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.PurchaseScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.ReceiveScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.SavedScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.SettingsScreen
@@ -174,6 +178,8 @@ private fun Screens(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit
         is Route.Saved -> SavedScreen(tablet, nav, actions, r.movementId)
         Route.Receive -> ReceiveScreen(tablet, nav, actions, sync)
         is Route.Outside -> OutsideScreen(tablet, nav, actions, r.asset, r.method, sync)
+        Route.OutsideChoice -> OutsideChoiceScreen(nav)
+        Route.Purchase -> PurchaseScreen(tablet, nav, actions)
         Route.Count -> CountScreen(tablet, nav, sync)
         Route.Slips -> SlipsScreen(tablet, nav)
         is Route.Slip -> SlipScreen(tablet, nav, actions, r.movementId)
@@ -189,7 +195,17 @@ private fun shrinkJpeg(file: File) {
     BitmapFactory.decodeFile(file.path, bounds)
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
-    val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return
+    val decoded = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return
+    // Turn the picture upright, because re-saving drops the camera's rotation note and text reading needs it upright.
+    val degrees = when (ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        else -> 0f
+    }
+    val bitmap = if (degrees == 0f) decoded else
+        Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, Matrix().apply { postRotate(degrees) }, true)
     file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+    if (bitmap !== decoded) decoded.recycle()
     bitmap.recycle()
 }

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import alerts, serialize
@@ -25,6 +25,7 @@ from ..security import new_device_token, token_hash
 router = APIRouter(prefix="/api/v1/tablet", tags=["tablet"])
 
 ID = re.compile(r"^[a-f0-9]{32}$")
+FINGERPRINT = re.compile(r"^([a-f0-9]{16})?$")
 MAX_ML = 50_000_000  # 50,000 L: larger than any single delivery in the ledger
 MAX_PHOTO = 4 * 1024 * 1024
 MAX_SIGNATURE = 120 * 1024
@@ -41,7 +42,7 @@ class EnrollIn(BaseModel):
 
 class MovementIn(BaseModel):
     id: str
-    kind: str  # receipt | issue | outside
+    kind: str  # receipt | issue | outside | purchase
     slip_no: str = Field(min_length=3, max_length=40)
     occurred_at: int
     litres_ml: int = Field(gt=0, le=MAX_ML)
@@ -62,6 +63,17 @@ class MovementIn(BaseModel):
     certified_by_name: str = Field(default="", max_length=80)
     certified_by_title: str = Field(default="", max_length=40)
     signatures: dict[str, str] = Field(default_factory=dict)  # role -> base64 PNG
+    amount_cents: int | None = Field(default=None, ge=0, le=10_000_000_000)
+    receipt_date: str = Field(default="", max_length=30)
+    receipt_plate: str = Field(default="", max_length=20)
+    read_litres_ml: int | None = Field(default=None, ge=0, le=MAX_ML)
+    read_reference: str = Field(default="", max_length=80)
+    read_amount_cents: int | None = Field(default=None, ge=0, le=10_000_000_000)
+    ocr_text: str = Field(default="", max_length=4000)
+    no_photo_reason: str = Field(default="", max_length=200)
+    photo_fingerprint: str = Field(default="", max_length=16)
+    dest_store_id: str | None = None  # purchase: the store the barrels go to (default: this tablet's store)
+    purchase_id: str | None = None  # receipt: the purchase in transit that arrived
 
 
 class CountIn(BaseModel):
@@ -177,10 +189,28 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
                  occurred_at=occurred, received_at=now, content_hash=digest,
                  requested_by_name=data.requested_by_name.strip(), requested_by_title=data.requested_by_title.strip(),
                  certified_by_name=data.certified_by_name.strip(), certified_by_title=data.certified_by_title.strip(),
-                 signed_roles=",".join(r for r in SIGNATURE_ROLES if r in images))
+                 signed_roles=",".join(r for r in SIGNATURE_ROLES if r in images),
+                 amount_cents=data.amount_cents, receipt_date=data.receipt_date.strip(),
+                 receipt_plate=data.receipt_plate.strip().upper(), read_litres_ml=data.read_litres_ml,
+                 read_reference=data.read_reference.strip(), read_amount_cents=data.read_amount_cents,
+                 ocr_text=data.ocr_text, no_photo_reason=data.no_photo_reason.strip(),
+                 photo_fingerprint=data.photo_fingerprint.lower())
+    if not FINGERPRINT.match(m.photo_fingerprint):
+        raise Rejected("The photo fingerprint could not be read")
     if data.kind == "receipt":
         m.store_delta_ml = data.litres_ml
         m.expected_ml = data.expected_ml
+        if data.purchase_id:
+            purchase = db.get(Movement, data.purchase_id)
+            if purchase is None or purchase.kind != "purchase":
+                raise Rejected("Upload the purchase before its delivery")
+            if purchase.store_id != store.id:
+                raise Rejected(f"Purchase {purchase.slip_no} is going to another store")
+            if db.scalar(select(Movement.id).where(Movement.purchase_id == purchase.id)):
+                raise Rejected(f"Purchase {purchase.slip_no} was already received")
+            m.purchase_id = purchase.id
+            if m.expected_ml is None:
+                m.expected_ml = purchase.litres_ml
     elif data.kind == "issue":
         m.store_delta_ml = -data.litres_ml
         if data.dest_type == "asset":
@@ -206,10 +236,21 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
             raise Rejected("Choose the filling station")
         m.dest_type, m.asset_id, m.asset_delta_ml = "asset", asset.id, data.litres_ml
         m.station_id, m.authorised_ml, m.plate_mismatch = station.id, data.authorised_ml, data.plate_mismatch
-        m.duplicate_receipt = db.scalar(select(Movement.id).where(
-            Movement.kind == "outside", Movement.station_id == station.id,
-            Movement.reference == m.reference)) is not None
+        m.duplicate_receipt = _receipt_used(db, station.id, m.reference)
         m.erp_status = "pending"
+    elif data.kind == "purchase":
+        if not data.reference.strip():
+            raise Rejected("Enter the station receipt number")
+        station = db.get(Station, data.station_id or "")
+        if station is None:
+            raise Rejected("Choose the filling station")
+        destination = db.get(Store, data.dest_store_id or store.id)
+        if destination is None or not destination.active:
+            raise Rejected("Choose the store the fuel goes to")
+        # Kept under the destination store, so its tablet sees the delivery coming. No stock change until received.
+        m.store_id, m.station_id = destination.id, station.id
+        m.duplicate_receipt = _receipt_used(db, station.id, m.reference)
+        m.erp_status = "not_needed"  # BC gets the receipt (GRN) when it arrives
     else:
         raise Rejected("Unknown entry type")
     m.revision = next_revision(db)
@@ -221,6 +262,12 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
     db.refresh(m)
     alerts.check_movement(db, m)
     return m
+
+
+def _receipt_used(db: Session, station_id: str, reference: str) -> bool:
+    return db.scalar(select(Movement.id).where(
+        Movement.kind.in_(("outside", "purchase")), Movement.station_id == station_id,
+        func.upper(Movement.reference) == reference.upper())) is not None
 
 
 def _accept_count(db: Session, device: Device, data: CountIn) -> None:
@@ -309,8 +356,8 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
     stations = db.scalars(select(Station).where(Station.revision > cursor)).all()
     # Every changed storekeeper is sent, so a tablet also learns when someone moves away from its store.
     keepers = db.scalars(select(User).where(User.role == "storekeeper", User.revision > cursor)).all()
-    movements = db.scalars(select(Movement).where(Movement.revision > cursor, Movement.store_id == store.id)
-                           .order_by(Movement.revision).limit(500)).all()
+    movements = db.scalars(select(Movement).where(Movement.revision > cursor, or_(
+        Movement.store_id == store.id, Movement.device_id == device.id)).order_by(Movement.revision).limit(500)).all()
     counts = db.scalars(select(StockCount).where(StockCount.revision > cursor, StockCount.store_id == store.id)).all()
     corrections = db.scalars(select(CorrectionRequest).join(Movement, CorrectionRequest.movement_id == Movement.id)
                              .where(CorrectionRequest.revision > cursor, Movement.store_id == store.id)).all()
@@ -327,6 +374,8 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         "assets": [serialize.asset(a) for a in assets],
         "locations": [serialize.location(l) for l in locations],
         "stations": [serialize.station(s) for s in stations],
+        "stores": [{"id": s.id, "code": s.code, "name": s.name, "active": s.active}
+                   for s in db.scalars(select(Store).order_by(Store.code))],
         "storekeepers": [serialize.storekeeper_for_tablet(u) if u.store_id in (None, store.id) and u.active
                          else {"id": u.id, "name": u.name, "pin_hash": None, "active": False} for u in keepers],
         "movements": [serialize.movement(m, names) for m in movements],
@@ -342,8 +391,8 @@ async def upload_photo(movement_id: str, request: Request, device: Device = Depe
     movement = db.get(Movement, movement_id)
     if movement is None or movement.device_id != device.id:
         raise HTTPException(404, "Upload the entry before its photo")
-    if movement.kind not in ("receipt", "outside"):
-        raise HTTPException(400, "Photos are kept for receipts and outside fills only")
+    if movement.kind not in ("receipt", "outside", "purchase"):
+        raise HTTPException(400, "Photos are kept for receipts, outside fills and purchases only")
     body = await request.body()
     if not 0 < len(body) <= MAX_PHOTO or not body.startswith(b"\xff\xd8\xff"):
         raise HTTPException(400, "Expected a JPEG photo up to 4 MB")
@@ -355,8 +404,9 @@ async def upload_photo(movement_id: str, request: Request, device: Device = Depe
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{movement_id}.jpg"
     path.write_bytes(body)
-    db.add(Photo(movement_id=movement_id, path=str(path), mime="image/jpeg", sha256=hashlib.sha256(body).hexdigest(),
-                 size=len(body)))
+    digest = hashlib.sha256(body).hexdigest()
+    db.add(Photo(movement_id=movement_id, path=str(path), mime="image/jpeg", sha256=digest, size=len(body)))
+    alerts.check_photo_copy(db, movement, digest)
     movement.has_photo = True
     movement.revision = next_revision(db)
     db.commit()

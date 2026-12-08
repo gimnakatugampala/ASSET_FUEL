@@ -12,7 +12,7 @@ import org.json.JSONObject
  * machines, sites, stations and storekeepers, this store's slips, and an outbox of
  * entries not yet on the server. Nothing saved here is ever edited by the storekeeper.
  */
-class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 2) {
+class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -31,6 +31,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             occurred_at INTEGER NOT NULL, erp_status TEXT NOT NULL, has_photo INTEGER NOT NULL, pending INTEGER NOT NULL,
             upload_error TEXT, photo_path TEXT, photo_pending INTEGER NOT NULL DEFAULT 0)""")
         addSignoffColumns(db)
+        addReceiptColumns(db)
         db.execSQL("CREATE INDEX movement_time ON movement(occurred_at)")
         db.execSQL("""CREATE TABLE stock_count(id TEXT PRIMARY KEY, slip_no TEXT NOT NULL, expected_ml INTEGER NOT NULL,
             counted_ml INTEGER NOT NULL, status TEXT NOT NULL, occurred_at INTEGER NOT NULL, pending INTEGER NOT NULL)""")
@@ -41,6 +42,17 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addSignoffColumns(db)
+        if (oldVersion < 3) addReceiptColumns(db)
+    }
+
+    /** Version 3: station receipt details, what the camera read, purchases in transit. */
+    private fun addReceiptColumns(db: SQLiteDatabase) {
+        for (column in listOf("receipt_date", "receipt_plate", "read_reference", "no_photo_reason", "photo_fingerprint")) {
+            db.execSQL("ALTER TABLE movement ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
+        }
+        for (column in listOf("amount_cents", "read_litres_ml")) db.execSQL("ALTER TABLE movement ADD COLUMN $column INTEGER")
+        db.execSQL("ALTER TABLE movement ADD COLUMN store_id TEXT")
+        db.execSQL("ALTER TABLE movement ADD COLUMN purchase_id TEXT")
     }
 
     /** Version 2: who signed the slip, as on the paper Goods Issued Note. */
@@ -193,6 +205,12 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             put("requested_by_name", m.optString("requested_by_name")); put("requested_by_title", m.optString("requested_by_title"))
             put("certified_by_name", m.optString("certified_by_name")); put("certified_by_title", m.optString("certified_by_title"))
             put("signed_roles", m.optJSONArray("signatures")?.let { a -> (0 until a.length()).joinToString(",") { a.getString(it) } } ?: "")
+            putLong(this, "amount_cents", m, "amount_cents"); putLong(this, "read_litres_ml", m, "read_litres_ml")
+            put("receipt_date", m.optString("receipt_date")); put("receipt_plate", m.optString("receipt_plate"))
+            put("read_reference", m.optString("read_reference")); put("no_photo_reason", m.optString("no_photo_reason"))
+            put("photo_fingerprint", m.optString("photo_fingerprint"))
+            put("store_id", if (m.isNull("store_id")) null else m.getString("store_id"))
+            put("purchase_id", if (m.isNull("purchase_id")) null else m.getString("purchase_id"))
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
@@ -239,6 +257,9 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         c.flag("has_photo"), (c.long("pending") ?: 0).toInt(), c.str("upload_error"), c.str("photo_path"), c.flag("photo_pending"),
         c.str("requested_by_name") ?: "", c.str("requested_by_title") ?: "", c.str("certified_by_name") ?: "",
         c.str("certified_by_title") ?: "", c.str("signed_roles") ?: "",
+        c.long("amount_cents"), c.str("receipt_date") ?: "", c.str("receipt_plate") ?: "", c.long("read_litres_ml"),
+        c.str("read_reference") ?: "", c.str("no_photo_reason") ?: "", c.str("photo_fingerprint") ?: "",
+        c.str("store_id"), c.str("purchase_id"),
     )
 
     fun movements(limit: Int = 200): List<Movement> =
@@ -251,6 +272,17 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
 
     /** The last fill of this asset from this tablet's records, for the "found" card. */
     fun lastFill(assetId: String): Movement? = assetMovements(assetId).firstOrNull { it.kind == "issue" || it.kind == "outside" }
+
+    /** Fuel bought for this store that has not been received yet. */
+    fun inTransit(storeId: String): List<Movement> = query(
+        "SELECT * FROM movement WHERE kind='purchase' AND store_id=? AND pending<>2 AND id NOT IN " +
+            "(SELECT purchase_id FROM movement WHERE purchase_id IS NOT NULL AND pending<>2) ORDER BY occurred_at",
+        arrayOf(storeId), ::toMovement)
+
+    /** An entry already saved with (nearly) the same photo, so one receipt is not used twice. */
+    fun photoUsed(fingerprint: String): Movement? =
+        query("SELECT * FROM movement WHERE photo_fingerprint<>'' AND pending<>2 ORDER BY occurred_at DESC LIMIT 2000", map = ::toMovement)
+            .firstOrNull { lk.assetengineering.fuel_comsumption_tracker.core.Fingerprint.same(it.photoFingerprint, fingerprint) }
 
     /** Names typed on earlier slips, newest first, so the storekeeper can tap one instead of typing. */
     fun recentSignerNames(assetId: String?, limit: Int = 4): List<String> {
@@ -291,6 +323,9 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                 put("has_photo", 0); put("pending", 1); put("photo_path", m.photoPath); put("photo_pending", if (m.photoPath != null) 1 else 0)
                 put("requested_by_name", m.requestedByName); put("requested_by_title", m.requestedByTitle)
                 put("certified_by_name", m.certifiedByName); put("certified_by_title", m.certifiedByTitle); put("signed_roles", m.signedRoles)
+                put("amount_cents", m.amountCents); put("receipt_date", m.receiptDate); put("receipt_plate", m.receiptPlate)
+                put("read_litres_ml", m.readLitresMl); put("read_reference", m.readReference); put("no_photo_reason", m.noPhotoReason)
+                put("photo_fingerprint", m.photoFingerprint); put("store_id", m.storeId); put("purchase_id", m.purchaseId)
             })
             outbox(db, m.id, "movement", upload)
             db.setTransactionSuccessful()
