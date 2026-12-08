@@ -1,0 +1,280 @@
+package lk.assetengineering.fuel_comsumption_tracker.data
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Everything the screens need: who is signed in, this store, the register, saving entries
+ * and keeping them in step with the server. Saving never waits for the network.
+ */
+class Tablet private constructor(context: Context) {
+    companion object {
+        @Volatile private var instance: Tablet? = null
+
+        /** One per app process, so the signed-in storekeeper survives screen rotation. */
+        fun get(context: Context): Tablet = instance ?: synchronized(this) {
+            instance ?: Tablet(context.applicationContext).also { instance = it }
+        }
+    }
+
+    val db = LocalStore(context.applicationContext)
+    private val files = context.applicationContext.filesDir
+    private val syncLock = Mutex()
+
+    /** Bumped after every change, so screens read the database again. */
+    var version by mutableIntStateOf(0)
+        private set
+    var store by mutableStateOf(loadStore())
+        private set
+    var keeper by mutableStateOf<Keeper?>(null)
+        private set
+    var sync by mutableStateOf(SyncState())
+        private set
+    /** True between enrolment and "Start the fuel desk", so the supervisor sees which store this is. */
+    var justEnrolled by mutableStateOf(false)
+
+    val enrolled get() = store != null && db.get("token") != null
+    val serverUrl get() = db.get("server_url") ?: ""
+    private val letter get() = db.get("letter") ?: "A"
+
+    private fun changed() { version++ }
+
+    private fun loadStore(): StoreInfo? = db.get("store")?.let { storeFrom(JSONObject(it)) }
+
+    private fun storeFrom(s: JSONObject) = StoreInfo(
+        s.getString("id"), s.getString("code"), s.optString("name"), s.optString("location_code"),
+        s.optString("location_name"), s.optString("fuel", "Diesel"),
+        if (s.isNull("capacity_ml")) null else s.getLong("capacity_ml"), s.optLong("stock_ml"),
+    )
+
+    /** Recorded stock: the server's figure plus entries still waiting on this tablet. */
+    fun stockMl(): Long = (store?.stockMl ?: 0) + db.pendingStoreDeltaMl()
+
+    /** Tablet time corrected by the server clock, so a wrong tablet clock does not spoil slips. */
+    fun now(): Long = System.currentTimeMillis() + db.getLong("clock_offset")
+
+    fun quickLitres(): List<Int> = (db.get("quick_litres") ?: "20,40,60,80,100,200")
+        .split(",").mapNotNull { it.trim().toDoubleOrNull()?.toInt() }.filter { it > 0 }.take(8)
+
+    fun issueLimitMl(asset: Asset): Long =
+        asset.tankMl ?: ((db.get(if (asset.isMachine) "max_issue_l_machine" else "max_issue_l_vehicle")?.toDoubleOrNull()
+            ?: if (asset.isMachine) 600.0 else 400.0) * 1000).toLong()
+
+    // ---------------------------------------------------------------- setup and sign-in
+
+    suspend fun enroll(url: String, code: String, deviceName: String): StoreInfo = withContext(Dispatchers.IO) {
+        val clean = url.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }
+        val reply = ServerApi(clean, null).post("/enroll", JSONObject().put("code", code.trim().uppercase()).put("device_name", deviceName))
+        db.reset()
+        db.set("server_url", clean)
+        db.set("token", reply.getString("token"))
+        db.set("device_id", reply.getString("device_id"))
+        db.set("letter", reply.getString("letter"))
+        db.set("store", reply.getJSONObject("store").toString())
+        withContext(Dispatchers.Main) { justEnrolled = true; store = loadStore(); keeper = null; changed() }
+        try { syncNow() } catch (error: Exception) { /* the first sync is retried by the timer */ }
+        store!!
+    }
+
+    suspend fun checkPin(k: Keeper, pin: String): Boolean = withContext(Dispatchers.Default) { Fuel.verifyPin(pin, k.pinHash) }
+
+    fun signIn(k: Keeper) { keeper = k; db.set("signed_in_at", System.currentTimeMillis().toString()) }
+
+    fun signOut() { keeper = null }
+
+    // ---------------------------------------------------------------- saving entries
+
+    private fun nextSlip(kind: String): String = Fuel.slipNo(kind, store!!.code, letter, db.nextNumber(kind))
+
+    private fun base(kind: String, id: String, slip: String, litresMl: Long, time: Long): JSONObject = JSONObject()
+        .put("id", id).put("kind", kind).put("slip_no", slip).put("occurred_at", time).put("litres_ml", litresMl)
+        .put("recorded_by", keeper?.id)
+
+    fun giveToAsset(asset: Asset, litresMl: Long, reading: String, scanMethod: String): Movement {
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue")
+        val m = Movement(id, "issue", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, null, null,
+            litresMl, -litresMl, null, null, "", reading.trim(), "", scanMethod, false, keeper?.id, keeper?.name, time,
+            "pending", false, 1, null, null, false)
+        db.saveMovement(m, base("issue", id, slip, litresMl, time).put("dest_type", "asset").put("asset_id", asset.id)
+            .put("reading", reading.trim()).put("scan_method", scanMethod))
+        changed()
+        return m
+    }
+
+    fun giveToSite(site: Site, litresMl: Long, note: String): Movement {
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue")
+        val m = Movement(id, "issue", slip, "site", null, null, null, null, site.code, null, null, litresMl, -litresMl,
+            null, null, "", "", note.trim(), "list", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, null, false)
+        db.saveMovement(m, base("issue", id, slip, litresMl, time).put("dest_type", "site").put("dest_location_code", site.code)
+            .put("note", note.trim()).put("scan_method", "list"))
+        changed()
+        return m
+    }
+
+    fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?): Movement {
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("receipt")
+        val m = Movement(id, "receipt", slip, null, null, null, null, null, null, null, null, litresMl, litresMl, expectedMl,
+            null, reference.trim(), "", "", "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false)
+        db.saveMovement(m, base("receipt", id, slip, litresMl, time).put("reference", reference.trim())
+            .put("expected_ml", expectedMl ?: JSONObject.NULL))
+        changed()
+        return m
+    }
+
+    fun outside(asset: Asset, station: Station, litresMl: Long, authorisedMl: Long?, receiptNo: String, reading: String,
+                plateMismatch: Boolean, scanMethod: String, photo: File?): Movement {
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("outside")
+        val m = Movement(id, "outside", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, station.id,
+            station.label, litresMl, 0, null, authorisedMl, receiptNo.trim(), reading.trim(), "", scanMethod, plateMismatch,
+            keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false)
+        db.saveMovement(m, base("outside", id, slip, litresMl, time).put("asset_id", asset.id).put("station_id", station.id)
+            .put("reference", receiptNo.trim()).put("reading", reading.trim()).put("authorised_ml", authorisedMl ?: JSONObject.NULL)
+            .put("plate_mismatch", plateMismatch).put("scan_method", scanMethod))
+        changed()
+        return m
+    }
+
+    /** A receipt number already saved on this tablet for the same station. The server checks all tablets. */
+    fun receiptSeen(stationId: String, receiptNo: String): Movement? =
+        db.movements(500).firstOrNull { it.kind == "outside" && it.stationId == stationId && it.reference.equals(receiptNo.trim(), true) }
+
+    fun count(countedMl: Long, note: String): CountInfo {
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("count")
+        val expected = stockMl()
+        val c = CountInfo(id, slip, expected, countedMl, "open", time, true)
+        db.saveCount(c, JSONObject().put("id", id).put("slip_no", slip).put("occurred_at", time).put("expected_ml", expected)
+            .put("counted_ml", countedMl).put("note", note.trim()).put("recorded_by", keeper?.id))
+        changed()
+        return c
+    }
+
+    fun askToFix(m: Movement, proposedMl: Long, reason: String) {
+        val id = Fuel.newId()
+        db.saveCorrection(CorrectionInfo(id, m.id, proposedMl, reason.trim(), "open", "", true), JSONObject()
+            .put("id", id).put("movement_id", m.id).put("proposed_ml", proposedMl).put("reason", reason.trim())
+            .put("requested_at", now()).put("recorded_by", keeper?.id))
+        changed()
+    }
+
+    fun noteReprint(m: Movement) {
+        val id = Fuel.newId()
+        db.saveReprint(id, JSONObject().put("id", id).put("slip_no", m.slipNo).put("occurred_at", now()).put("recorded_by", keeper?.id))
+    }
+
+    // ---------------------------------------------------------------- sync
+
+    suspend fun syncNow() {
+        if (!enrolled) return
+        syncLock.withLock {
+            withContext(Dispatchers.Main) { sync = sync.copy(running = true) }
+            var error = ""
+            try {
+                withContext(Dispatchers.IO) { syncRounds() }
+            } catch (e: ServerError) {
+                error = if (e.status == 401) "This tablet was switched off by the admin. Ask for a new setup code." else e.message ?: "Upload failed"
+            } catch (e: Exception) {
+                error = "Upload failed: ${e.javaClass.simpleName}"
+            }
+            withContext(Dispatchers.Main) {
+                store = loadStore()
+                sync = SyncState(
+                    lastOkAt = if (error.isEmpty()) System.currentTimeMillis() else sync.lastOkAt,
+                    lastError = error, waiting = db.outboxCount(), refused = db.refusedCount(), running = false,
+                )
+                // A storekeeper switched off or moved elsewhere is signed out at once.
+                keeper?.let { k -> if (db.keepers().none { it.id == k.id }) keeper = null }
+                changed()
+            }
+        }
+    }
+
+    private fun syncRounds() {
+        val api = ServerApi(serverUrl, db.get("token"))
+        var rounds = 0
+        do {
+            val items = db.outboxItems(200)
+            val body = JSONObject().put("cursor", db.getLong("cursor"))
+            val groups = mapOf("movement" to "movements", "count" to "counts", "correction" to "corrections", "reprint" to "reprints")
+            for ((type, key) in groups) {
+                val list = JSONArray()
+                items.filter { it.first == type }.take(if (type == "count" || type == "correction") 50 else 200).forEach { list.put(it.second) }
+                body.put(key, list)
+            }
+            val sentAt = System.currentTimeMillis()
+            val reply = api.post("/sync", body)
+            val receivedAt = System.currentTimeMillis()
+            val serverTime = reply.optLong("server_time")
+            if (serverTime > 0) db.set("clock_offset", (serverTime - (sentAt + receivedAt) / 2).toString())
+            val accepted = reply.getJSONArray("accepted")
+            db.markAccepted((0 until accepted.length()).map { accepted.getString(it) })
+            val rejected = reply.getJSONArray("rejected")
+            for (i in 0 until rejected.length()) {
+                val r = rejected.getJSONObject(i)
+                db.markRefused(r.getString("id"), r.optString("reason"))
+            }
+            db.applyServer(reply)
+            db.set("store", reply.getJSONObject("store").toString())
+            reply.optJSONObject("settings")?.let { s -> s.keys().forEach { key -> db.set(key, s.optString(key)) } }
+            db.set("cursor", reply.optLong("cursor").toString())
+            rounds++
+        } while ((reply.optBoolean("more") || db.outboxCount() > 0 && items.size >= 200) && rounds < 20)
+        for (m in db.photosToUpload()) {
+            val file = m.photoPath?.let { File(it) }
+            if (file == null || !file.exists()) { db.markPhotoUploaded(m.id); continue }
+            try {
+                api.putJpeg("/movements/${m.id}/photo", file.readBytes())
+                db.markPhotoUploaded(m.id)
+            } catch (e: ServerError) {
+                if (e.status in 400..499 && e.status != 401) db.markPhotoUploaded(m.id) else throw e
+            }
+        }
+    }
+
+    /** Fuel history of one asset from the server (all stores), or this tablet's own records when offline. */
+    suspend fun history(asset: Asset): Pair<List<Movement>, Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val reply = ServerApi(serverUrl, db.get("token")).get("/assets/${asset.id}/history")
+            val list = reply.getJSONArray("movements")
+            val out = (0 until list.length()).map { i ->
+                val j = list.getJSONObject(i)
+                Movement(j.getString("id"), j.getString("kind"), j.getString("slip_no"), if (j.isNull("dest_type")) null else j.getString("dest_type"), asset.id, asset.plate,
+                    asset.kind, asset.ownership, null, null, if (j.isNull("station_name")) null else j.getString("station_name"),
+                    j.getLong("litres_ml"), j.optLong("store_delta_ml"), null, null, j.optString("reference"), j.optString("reading"),
+                    j.optString("note"), j.optString("scan_method"), false, null,
+                    if (j.isNull("recorded_by_name")) null else j.getString("recorded_by_name"), j.getLong("occurred_at"),
+                    j.optString("erp_status"), j.optBoolean("has_photo"), 0, null, null, false)
+            }
+            Pair(out, true)
+        } catch (e: Exception) {
+            Pair(db.assetMovements(asset.id), false)
+        }
+    }
+
+    fun photoFile(): File = File(files, "receipts").apply { mkdirs() }.let { File(it, "${Fuel.newId()}.jpg") }
+
+    fun printerAddress(): String? = db.get("printer_address")
+    fun printerName(): String? = db.get("printer_name")
+    fun printerColumns(): Int = db.get("printer_columns")?.toIntOrNull() ?: 48
+    fun setPrinter(address: String?, name: String?, columns: Int) {
+        db.set("printer_address", address); db.set("printer_name", name); db.set("printer_columns", columns.toString()); changed()
+    }
+
+    fun forgetTablet() {
+        db.reset()
+        store = null
+        keeper = null
+        sync = SyncState()
+        changed()
+    }
+}

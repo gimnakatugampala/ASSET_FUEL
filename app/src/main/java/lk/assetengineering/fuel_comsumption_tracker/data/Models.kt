@@ -1,0 +1,52 @@
+package lk.assetengineering.fuel_comsumption_tracker.data
+
+data class StoreInfo(
+    val id: String, val code: String, val name: String, val locationCode: String,
+    val locationName: String, val fuel: String, val capacityMl: Long?, val stockMl: Long,
+)
+
+data class Asset(
+    val id: String, val code: String, val kind: String, val plate: String, val plateDigits: String,
+    val assetType: String, val ownership: String, val rentalSupplier: String, val tankMl: Long?, val active: Boolean,
+) {
+    val isMachine get() = kind == "machine"
+    val isRented get() = ownership == "rented"
+}
+
+data class Site(val code: String, val name: String, val active: Boolean, val receivesBarrels: Boolean)
+
+data class Station(val id: String, val name: String, val branch: String, val active: Boolean) {
+    val label get() = if (branch.isBlank()) name else "$name, $branch"
+}
+
+data class Keeper(val id: String, val name: String, val pinHash: String?, val active: Boolean)
+
+/** pending: 1 = waiting to upload, 0 = on the server, 2 = the server refused it. */
+data class Movement(
+    val id: String, val kind: String, val slipNo: String, val destType: String?, val assetId: String?,
+    val assetPlate: String?, val assetKind: String?, val assetOwnership: String?, val siteCode: String?,
+    val stationId: String?, val stationName: String?, val litresMl: Long, val storeDeltaMl: Long,
+    val expectedMl: Long?, val authorisedMl: Long?, val reference: String, val reading: String, val note: String,
+    val scanMethod: String, val plateMismatch: Boolean, val recordedBy: String?, val recordedByName: String?,
+    val occurredAt: Long, val erpStatus: String, val hasPhoto: Boolean, val pending: Int, val uploadError: String?,
+    val photoPath: String?, val photoPending: Boolean,
+) {
+    val target: String
+        get() = assetPlate ?: siteCode?.let { "Site $it" } ?: ""
+    val title: String
+        get() = when (kind) {
+            "issue" -> "FUEL ISSUE SLIP"
+            "receipt" -> "FUEL RECEIVED NOTE"
+            "outside" -> "OUTSIDE STATION FUEL"
+            "opening" -> "OPENING STOCK"
+            else -> "STOCK ADJUSTMENT"
+        }
+}
+
+data class CorrectionInfo(val id: String, val movementId: String, val proposedMl: Long, val reason: String, val status: String, val decisionNote: String, val pending: Boolean)
+
+data class CountInfo(val id: String, val slipNo: String, val expectedMl: Long, val countedMl: Long, val status: String, val occurredAt: Long, val pending: Boolean)
+
+data class SyncState(
+    val lastOkAt: Long = 0, val lastError: String = "", val waiting: Int = 0, val refused: Int = 0, val running: Boolean = false,
+)

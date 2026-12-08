@@ -4,6 +4,10 @@ Newest first. "User" is the project owner (GIMNA).
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-08 | Tablet app rebuilt fully in Kotlin and Jetpack Compose; the old Java screens, ledger and sync were removed because the new server owns the ledger and the tablet only keeps an offline copy and an upload queue | Claude |
+| 2026-12-08 | Tablet needs Android 8.0 or newer (minSdk 26) and an HTTPS server address | Claude |
+| 2026-12-08 | Tablet text is English for the pilot; Sinhala is added once the wording is agreed (open question 4) | Claude |
+| 2026-12-08 | Slips print on a paired Bluetooth thermal printer (80 or 58 mm, ESC/POS); if none is set, Android printing is used | Claude |
 | 2026-12-08 | Admin web app: React + Vite + TypeScript with plain CSS in the Figma colours, no UI library; installable from the phone browser | Claude |
 | 2026-12-08 | Plates are shown as typed (LN-3374) but matched on letters and digits only, so spacing and hyphens never create a second vehicle | Claude |
 | 2026-12-08 | Keep building without check-ins; Claude makes reasonable calls and records them here | User |
