@@ -32,7 +32,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "photo_dir", str(tmp_path / "photos"))
     app = create_app(f"sqlite:///{tmp_path / 'test.sqlite3'}", run_jobs=False)
     with session() as db:
-        db.add(User(name="Admin One", username="admin", role="admin", password_hash=hash_secret("correct-horse-1")))
+        db.add(User(name="Admin One", username="admin", email="Admin@Example.com", role="admin", password_hash=hash_secret("correct-horse-1")))
         db.add(User(name="Office One", username="office", role="office", password_hash=hash_secret("correct-horse-2")))
         db.commit()
     with TestClient(app) as c:

@@ -41,7 +41,7 @@ def test_import_legacy_twice(client, tmp_path, capsys):
         assert store_stock_ml(db, store.id) == 500_000 + 3_300_000 - 80_000
         assert db.query(Movement).count() == 4
         assert db.query(Movement).filter_by(slip_no="GRN-1").one().erp_status == "posted"
-        assert {a.plate: a.kind for a in db.query(Asset)} == {"LN 3374": "vehicle", "PC200": "machine"}
+        assert {a.plate: a.kind for a in db.query(Asset)} == {"LN-3374": "vehicle", "PC200": "machine"}
         assert db.query(StockCount).one().status == "open"
 
 

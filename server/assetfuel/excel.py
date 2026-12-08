@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .ledger import litres, new_asset_code, normalise_plate, plate_digits, touch
+from .ledger import litres, new_asset_code, find_asset_by_plate, normalise_plate, plate_digits, touch
 from .models import Asset, Movement
 
 HEADERS = {
@@ -60,7 +60,7 @@ def import_assets(db: Session, filename: str, content: bytes) -> dict:
                 tank = int(float(row["tank"]) * 1000)
             except ValueError:
                 problems.append(f"Row {number}: tank '{row['tank']}' is not a number")
-        asset = db.scalar(select(Asset).where(Asset.plate == plate))
+        asset = find_asset_by_plate(db, plate)
         if asset is None:
             asset = Asset(code=new_asset_code(db, kind), kind=kind, plate=plate, plate_digits=plate_digits(plate))
             db.add(asset)

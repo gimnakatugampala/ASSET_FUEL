@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import serialize
@@ -33,7 +33,10 @@ class PasswordIn(BaseModel):
 
 @router.post("/login")
 def login(body: LoginIn, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.username == body.username.strip().lower()))
+    name = body.username.strip().lower()
+    # Sign in with the user name or the work email.
+    user = db.scalar(select(User).where(or_(User.username == name, func.lower(User.email) == name),
+                                        User.role.in_(("admin", "office"))).limit(1))
     ok = verify_secret(body.password, user.password_hash if user else _DUMMY)
     if not user or not ok or not user.active or user.role not in ("admin", "office"):
         raise HTTPException(401, "Wrong user name or password")

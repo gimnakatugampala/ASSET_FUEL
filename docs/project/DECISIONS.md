@@ -4,6 +4,8 @@ Newest first. "User" is the project owner (GIMNA).
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-08 | Admin web app: React + Vite + TypeScript with plain CSS in the Figma colours, no UI library; installable from the phone browser | Claude |
+| 2026-12-08 | Plates are shown as typed (LN-3374) but matched on letters and digits only, so spacing and hyphens never create a second vehicle | Claude |
 | 2026-12-08 | Keep building without check-ins; Claude makes reasonable calls and records them here | User |
 | 2026-12-08 | Roles: admin approves, changes setup and resolves alerts; office views, links BC documents and exports; storekeepers use a PIN only | Claude |
 | 2026-12-08 | Store tablets sign in with a one-time 8-character enrolment code (valid 24 h); each tablet gets a letter (A, B, ...) that goes in its slip numbers, so offline tablets never clash | Claude |

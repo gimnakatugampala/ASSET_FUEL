@@ -21,7 +21,7 @@ from sqlalchemy import select
 from . import alerts, bc
 from .config import settings
 from .db import create_all, init_engine, session
-from .ledger import content_hash, ms_to_dt, new_asset_code, next_revision, normalise_plate, plate_digits, touch
+from .ledger import content_hash, ms_to_dt, new_asset_code, next_revision, find_asset_by_plate, normalise_plate, plate_digits, touch
 from .models import Asset, Location, Movement, Station, StockCount, Store, User
 from .security import hash_secret, validate_password
 
@@ -98,7 +98,7 @@ def import_legacy(args) -> int:
 
         def asset(name: str, ownership: str) -> Asset:
             plate = normalise_plate(name)
-            row = db.scalar(select(Asset).where(Asset.plate == plate))
+            row = find_asset_by_plate(db, plate)
             if row is None:
                 kind = "machine" if re.match(r"^(PC|EX|JCB|CAT|GEN)", plate) else "vehicle"
                 row = Asset(code=new_asset_code(db, kind), kind=kind, plate=plate, plate_digits=plate_digits(plate),

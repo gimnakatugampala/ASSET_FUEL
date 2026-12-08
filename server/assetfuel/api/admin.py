@@ -20,7 +20,7 @@ from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
 from ..ledger import (DEFAULT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
-                      next_revision, normalise_plate, plate_digits, store_stock_ml, touch)
+                      next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
 from ..models import (Alert, Asset, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
                       Movement, Photo, Setting, Station, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
@@ -261,7 +261,7 @@ def list_assets(q: str | None = Query(default=None, max_length=40), kind: str | 
 
 def _check_plate(db: Session, plate: str, asset_id: str | None = None) -> str:
     plate = normalise_plate(plate)
-    other = db.scalar(select(Asset).where(Asset.plate == plate))
+    other = find_asset_by_plate(db, plate)
     if other is not None and other.id != asset_id:
         raise HTTPException(400, f"{plate} is already registered as {other.code}")
     return plate
@@ -676,6 +676,14 @@ def list_counts(status: str | None = None, user: User = Depends(current_user), d
     return out
 
 
+@router.get("/counts/{count_id}")
+def count_detail(count_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _get(db, StockCount, count_id, "Stock count")
+    names = _names(db)
+    return {**serialize.count(c), "server_stock_ml": _stock_at(db, c.store_id, c.occurred_at),
+            "counted_by_name": names.get(c.counted_by or ""), "store_name": c.store.name if c.store else ""}
+
+
 def _stock_at(db: Session, store_id: str, when: datetime) -> int:
     return db.scalar(select(func.coalesce(func.sum(Movement.store_delta_ml), 0)).where(
         Movement.store_id == store_id, Movement.occurred_at <= when)) or 0
@@ -729,6 +737,14 @@ def list_corrections(status: str | None = "open", user: User = Depends(current_u
     rows = db.scalars(query.order_by(CorrectionRequest.requested_at.desc()).limit(200)).all()
     return [{**serialize.correction(c), "requested_by_name": names.get(c.requested_by or ""),
              "movement": serialize.movement(c.movement, names)} for c in rows]
+
+
+@router.get("/corrections/{correction_id}")
+def correction_detail(correction_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _get(db, CorrectionRequest, correction_id, "Correction")
+    names = _names(db)
+    return {**serialize.correction(c), "requested_by_name": names.get(c.requested_by or ""),
+            "effective_ml": _effective_ml(db, c.movement), "movement": serialize.movement(c.movement, names)}
 
 
 def _effective_ml(db: Session, m: Movement) -> int:

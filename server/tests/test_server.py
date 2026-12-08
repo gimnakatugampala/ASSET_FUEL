@@ -24,6 +24,10 @@ def test_login_rejects_wrong_password(client):
     assert client.post("/api/v1/auth/login", json={"username": "ghost", "password": "nope"}).status_code == 401
 
 
+def test_login_with_work_email(client):
+    login(client, "admin@example.com", "correct-horse-1")
+
+
 def test_me_and_password_change(client, admin):
     assert client.get("/api/v1/auth/me", headers=admin).json()["role"] == "admin"
     assert client.post("/api/v1/auth/password", headers=admin, json={"current": "x", "new": "y" * 12}).status_code == 400
@@ -62,7 +66,7 @@ def test_disabled_tablet_is_refused(client, setup, admin):
 def test_first_sync_downloads_everything_the_tablet_needs(client, setup):
     data = sync(client, setup)
     assert data["store"]["stock_ml"] == 1_000_000
-    assert {a["plate"] for a in data["assets"]} == {"LN 3374", "PC200 08"}
+    assert {a["plate"] for a in data["assets"]} == {"LN-3374", "PC200 08"}
     assert [k["name"] for k in data["storekeepers"]] == ["Sunil"]
     assert data["storekeepers"][0]["pin_hash"].startswith("pbkdf2_sha256$60000$")
     assert data["stations"][0]["name"] == "Ceypetco Kadawatha"
@@ -176,6 +180,7 @@ def test_count_gap_then_approval_adjusts_stock(client, setup, admin):
     assert gap and gap[0]["severity"] == "high"  # 50 L is over the 20 L / 2% line
     # a later issue must not change the adjustment: it is based on stock at count time
     sync(client, setup, movements=[issue(setup, 10, asset="site", hours_ago=0)])
+    assert client.get(f"/api/v1/admin/counts/{count['id']}", headers=admin).json()["counted_by_name"] == "Sunil"
     waiting = client.get("/api/v1/admin/counts?status=open", headers=admin).json()
     assert waiting[0]["server_stock_ml"] == 900_000
     office = login(client, "office", "correct-horse-2")
@@ -200,6 +205,7 @@ def test_correction_approval_adds_adjustment_and_keeps_original(client, setup, a
            "requested_at": at(-0.1), "recorded_by": setup["keeper"]["id"]}
     sync(client, setup, corrections=[fix])
     assert alerts(client, admin, "correction_requested")
+    assert client.get(f"/api/v1/admin/corrections/{fix['id']}", headers=admin).json()["effective_ml"] == 80_000
     r = client.post(f"/api/v1/admin/corrections/{fix['id']}/approve", headers=admin, json={"reason": "Checked meter"})
     assert r.json()["change_ml"] == -20_000
     assert stock(client, admin) == 1_000_000 - 60_000
@@ -320,7 +326,7 @@ def test_bc_amounts_are_exact():
 # ---------------------------------------------------------------- setup, labels, Excel, reports
 
 def test_duplicate_plate_refused(client, setup, admin):
-    r = client.post("/api/v1/admin/assets", headers=admin, json={"kind": "vehicle", "plate": "LN 3374"})
+    r = client.post("/api/v1/admin/assets", headers=admin, json={"kind": "vehicle", "plate": "ln 3374"})
     assert r.status_code == 400 and "already registered" in r.json()["detail"]
 
 
@@ -352,7 +358,7 @@ def test_excel_import_and_export(client, setup, admin):
     r = client.post("/api/v1/admin/assets/import", headers=admin, files={"file": ("list.csv", csv.encode(), "text/csv")})
     assert r.json()["created"] == 2 and r.json()["problems"]
     kinds = {a["plate"]: a["kind"] for a in client.get("/api/v1/admin/assets", headers=admin).json()}
-    assert kinds["EX 77"] == "machine" and kinds["NB 1234"] == "vehicle"
+    assert kinds["EX 77"] == "machine" and kinds["NB-1234"] == "vehicle"
     sync(client, setup, movements=[issue(setup, 25)])
     today = date.today()
     x = client.get(f"/api/v1/admin/reports/movements.xlsx?start={today - timedelta(days=3)}&end={today}", headers=admin)
@@ -365,7 +371,7 @@ def test_consumption_report_and_dashboard(client, setup, admin):
     today = date.today()
     r = client.get(f"/api/v1/admin/reports/consumption?start={today - timedelta(days=3)}&end={today}&group=asset",
                    headers=admin).json()
-    assert {i["label"]: i["from_stores_ml"] for i in r["items"]} == {"LN 3374": 25_000, "PC200 08": 40_000}
+    assert {i["label"]: i["from_stores_ml"] for i in r["items"]} == {"LN-3374": 25_000, "PC200 08": 40_000}
     sites = client.get(f"/api/v1/admin/reports/consumption?start={today - timedelta(days=3)}&end={today}&group=site",
                        headers=admin).json()
     assert sites["items"][0]["label"] == "VIC01"
