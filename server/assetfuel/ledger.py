@@ -86,7 +86,22 @@ def plate_digits(plate: str) -> str:
 
 
 def normalise_plate(plate: str) -> str:
-    return re.sub(r"\s+", " ", plate.strip().upper().replace("-", " ")).strip()
+    """Upper case, single spaces, no spaces around hyphens: ' ln - 3374 ' -> 'LN-3374'."""
+    plate = re.sub(r"\s+", " ", plate.strip().upper())
+    return re.sub(r"\s*-\s*", "-", plate)
+
+
+def plate_key(plate: str) -> str:
+    """Letters and digits only, so 'LN-3374', 'LN 3374' and 'ln3374' are the same vehicle."""
+    return re.sub(r"[^A-Z0-9]", "", plate.upper())
+
+
+def find_asset_by_plate(db: Session, plate: str) -> Asset | None:
+    key = plate_key(plate)
+    for asset in db.scalars(select(Asset).where(Asset.plate_digits == plate_digits(plate))):
+        if plate_key(asset.plate) == key:
+            return asset
+    return None
 
 
 def new_asset_code(db: Session, kind: str) -> str:

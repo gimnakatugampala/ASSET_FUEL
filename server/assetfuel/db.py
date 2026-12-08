@@ -28,6 +28,12 @@ def init_engine(url: str) -> Engine:
             if ":memory:" not in url:
                 cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
+            # Let SQLAlchemy run transactions itself so savepoints work (pysqlite recipe).
+            connection.isolation_level = None
+
+        @event.listens_for(_engine, "begin")
+        def _begin(conn):  # pragma: no cover - driver hook
+            conn.exec_driver_sql("BEGIN")
     _factory = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
 

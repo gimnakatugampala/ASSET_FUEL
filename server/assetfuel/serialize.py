@@ -1,0 +1,89 @@
+"""Turn rows into JSON for the tablet and the admin app."""
+from __future__ import annotations
+
+from .ledger import dt_to_ms
+from .models import Alert, Asset, BcEntry, CorrectionRequest, Location, Movement, StockCount, Station, Store, User
+
+
+def asset(a: Asset) -> dict:
+    return {"id": a.id, "code": a.code, "kind": a.kind, "plate": a.plate, "plate_digits": a.plate_digits,
+            "asset_type": a.asset_type, "ownership": a.ownership, "rental_supplier": a.rental_supplier,
+            "tank_ml": a.tank_ml, "home_location_code": a.home_location_code, "active": a.active,
+            "label_printed_at": dt_to_ms(a.label_printed_at), "label_printed_by": a.label_printed_by}
+
+
+def location(l: Location) -> dict:
+    return {"code": l.code, "name": l.name, "active": l.active, "from_bc": l.from_bc, "receives_barrels": l.receives_barrels}
+
+
+def station(s: Station) -> dict:
+    return {"id": s.id, "name": s.name, "branch": s.branch, "bc_vendor_no": s.bc_vendor_no, "active": s.active}
+
+
+def store(s: Store, stock_ml: int | None = None) -> dict:
+    data = {"id": s.id, "code": s.code, "name": s.name, "location_code": s.location_code,
+            "location_name": s.location.name if s.location else "", "bc_location_code": s.bc_location_code,
+            "fuel": s.fuel, "capacity_ml": s.capacity_ml, "active": s.active}
+    if stock_ml is not None:
+        data["stock_ml"] = stock_ml
+    return data
+
+
+def user(u: User) -> dict:
+    return {"id": u.id, "name": u.name, "username": u.username, "email": u.email, "role": u.role,
+            "store_id": u.store_id, "active": u.active, "has_pin": bool(u.pin_hash),
+            "notify_email": u.notify_email, "last_seen_at": dt_to_ms(u.last_seen_at)}
+
+
+def storekeeper_for_tablet(u: User) -> dict:
+    return {"id": u.id, "name": u.name, "pin_hash": u.pin_hash, "active": u.active and bool(u.pin_hash)}
+
+
+def movement(m: Movement, names: dict[str, str] | None = None) -> dict:
+    names = names or {}
+    return {
+        "id": m.id, "kind": m.kind, "slip_no": m.slip_no, "store_id": m.store_id,
+        "store_code": m.store.code if m.store else None, "dest_type": m.dest_type, "asset_id": m.asset_id,
+        "asset_plate": m.asset.plate if m.asset else None, "asset_kind": m.asset.kind if m.asset else None,
+        "asset_ownership": m.asset.ownership if m.asset else None,
+        "dest_location_code": m.dest_location_code, "station_id": m.station_id,
+        "station_name": m.station.name if m.station else None, "litres_ml": m.litres_ml,
+        "store_delta_ml": m.store_delta_ml, "asset_delta_ml": m.asset_delta_ml, "expected_ml": m.expected_ml,
+        "authorised_ml": m.authorised_ml, "reference": m.reference, "reading": m.reading, "note": m.note,
+        "scan_method": m.scan_method, "plate_mismatch": m.plate_mismatch, "corrects_id": m.corrects_id,
+        "recorded_by": m.recorded_by, "recorded_by_name": names.get(m.recorded_by or "", m.recorder.name if m.recorder else None),
+        "device_id": m.device_id, "occurred_at": dt_to_ms(m.occurred_at), "received_at": dt_to_ms(m.received_at),
+        "duplicate_receipt": m.duplicate_receipt, "has_photo": m.has_photo, "erp_status": m.erp_status,
+        "erp_document_no": m.erp_document_no, "erp_linked_by": m.erp_linked_by, "erp_posted_at": dt_to_ms(m.erp_posted_at),
+    }
+
+
+def count(c: StockCount) -> dict:
+    return {"id": c.id, "slip_no": c.slip_no, "store_id": c.store_id, "store_code": c.store.code if c.store else None,
+            "expected_ml": c.expected_ml, "counted_ml": c.counted_ml, "difference_ml": c.counted_ml - c.expected_ml,
+            "note": c.note, "status": c.status, "counted_by": c.counted_by, "occurred_at": dt_to_ms(c.occurred_at),
+            "decided_by": c.decided_by, "decided_at": dt_to_ms(c.decided_at), "decision_reason": c.decision_reason,
+            "adjustment_id": c.adjustment_id}
+
+
+def correction(c: CorrectionRequest) -> dict:
+    return {"id": c.id, "movement_id": c.movement_id, "slip_no": c.movement.slip_no if c.movement else None,
+            "original_ml": c.movement.litres_ml if c.movement else None, "proposed_ml": c.proposed_ml,
+            "reason": c.reason, "status": c.status, "requested_by": c.requested_by,
+            "requested_at": dt_to_ms(c.requested_at), "decided_by": c.decided_by, "decided_at": dt_to_ms(c.decided_at),
+            "decision_note": c.decision_note, "adjustment_id": c.adjustment_id}
+
+
+def alert(a: Alert) -> dict:
+    return {"id": a.id, "rule": a.rule, "severity": a.severity, "title": a.title, "detail": a.detail,
+            "movement_id": a.movement_id, "store_id": a.store_id, "asset_id": a.asset_id, "count_id": a.count_id,
+            "correction_id": a.correction_id, "bc_entry_no": a.bc_entry_no, "status": a.status,
+            "created_at": dt_to_ms(a.created_at), "resolved_by": a.resolved_by, "resolved_at": dt_to_ms(a.resolved_at),
+            "resolution": a.resolution}
+
+
+def bc_entry(e: BcEntry) -> dict:
+    return {"entry_no": e.entry_no, "posting_date": e.posting_date, "entry_type": e.entry_type,
+            "document_no": e.document_no, "external_document_no": e.external_document_no,
+            "description": e.description, "location_code": e.location_code, "quantity_ml": e.quantity_ml,
+            "movement_id": e.movement_id, "match": e.match}

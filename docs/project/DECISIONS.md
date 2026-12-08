@@ -4,6 +4,21 @@ Newest first. "User" is the project owner (GIMNA).
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-08 | Admin web app: React + Vite + TypeScript with plain CSS in the Figma colours, no UI library; installable from the phone browser | Claude |
+| 2026-12-08 | Plates are shown as typed (LN-3374) but matched on letters and digits only, so spacing and hyphens never create a second vehicle | Claude |
+| 2026-12-08 | Keep building without check-ins; Claude makes reasonable calls and records them here | User |
+| 2026-12-08 | Roles: admin approves, changes setup and resolves alerts; office views, links BC documents and exports; storekeepers use a PIN only | Claude |
+| 2026-12-08 | Store tablets sign in with a one-time 8-character enrolment code (valid 24 h); each tablet gets a letter (A, B, ...) that goes in its slip numbers, so offline tablets never clash | Claude |
+| 2026-12-08 | Storekeeper PINs are checked on the tablet, so sign-in works offline. The PIN is stored as a PBKDF2 hash (60,000 rounds). A PIN only stops one SK signing in as another; it is not strong security | Claude |
+| 2026-12-08 | Litres are stored as whole millilitres so totals add up exactly | Claude |
+| 2026-12-08 | Saved slips are never edited. Approved corrections and approved stock counts add an adjustment entry (ADJ-......) linked to the original | Claude |
+| 2026-12-08 | A stock count adjustment brings the store to the counted litres as at the count time, so entries saved after the count are not lost | Claude |
+| 2026-12-08 | Opening stock can be dated (e.g. the day the paper ledger balance was taken) | Claude |
+| 2026-12-08 | Outside station fuel needs the station receipt number. A repeated receipt number is saved but flagged (high alert), not refused, because the SK may be right | Claude |
+| 2026-12-08 | Receipt photos are kept as the first upload; a retry never replaces them | Claude |
+| 2026-12-08 | BC: read pages 15 and 38 only. Match on slip number in External Document No., then Document No., then one unambiguous "probable" match (same store location, day, litres). BC issues with no slip raise a high alert after 24 h. Slips unposted after 10 days raise a medium alert. Nothing before BC_GO_LIVE alerts | Claude |
+| 2026-12-08 | The old server's sync API is not kept; old data moves with `python -m assetfuel.cli import-legacy` and tablets are enrolled again | Claude |
+| 2026-12-08 | Alert thresholds are admin settings with defaults (vehicle 400 L, machine 600 L when no tank size, refuel within 6 h, two places within 2 h, count gap 2% or 20 L, unposted 10 days, typed > 30% of 5+ issues, odd hours 22:00 to 05:00) | Claude |
 | 2026-12-08 | Keep project context and progress in `docs/project/` inside the repo | User |
 | 2026-12-08 | Approved the trimmed pilot scope in SCOPE.md (G, H, I Figma groups and OCR out of the pilot) | User |
 | 2026-12-08 | New server replaces the legacy Python stdlib server; legacy code kept in `server/legacy/` for data import | Claude, within approved scope |
