@@ -159,4 +159,21 @@ object Fuel {
 
     /** Hour of the day (0 to 23) in Sri Lanka time. */
     fun hourOf(ms: Long): Int = format("H", ms).toInt()
+
+    /**
+     * The server address as typed on the setup screen, with http:// or https:// in front.
+     * A typed scheme is kept. Without one, an address on the local network (localhost, the
+     * emulator's 10.0.2.2, or a private IP such as 192.168.x.x) gets http://, since a server
+     * on a PC in the office has no certificate; anything else (a real domain) gets https://.
+     */
+    fun serverUrl(typed: String): String {
+        val clean = typed.trim().trimEnd('/')
+        if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) return clean
+        val host = clean.substringBefore('/').substringBefore(':').lowercase()
+        val parts = host.split('.').map { it.toIntOrNull() }
+        val ip = parts.size == 4 && parts.all { it != null && it in 0..255 }
+        val local = host == "localhost" || host.endsWith(".local") || (ip && (parts[0] == 10 || parts[0] == 127 ||
+            (parts[0] == 192 && parts[1] == 168) || (parts[0] == 172 && parts[1]!! in 16..31)))
+        return (if (local) "http://" else "https://") + clean
+    }
 }

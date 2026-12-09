@@ -107,7 +107,7 @@ class Tablet private constructor(context: Context) {
     // ---------------------------------------------------------------- setup and sign-in
 
     suspend fun enroll(url: String, code: String, deviceName: String): StoreInfo = withContext(Dispatchers.IO) {
-        val clean = url.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }
+        val clean = Fuel.serverUrl(url)
         val reply = ServerApi(clean, null).post("/enroll", JSONObject().put("code", code.trim().uppercase()).put("device_name", deviceName))
         db.reset()
         db.set("server_url", clean)

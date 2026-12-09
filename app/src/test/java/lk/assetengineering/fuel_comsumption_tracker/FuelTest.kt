@@ -197,4 +197,16 @@ class FuelTest {
         assertTrue(picks.all { it.startsWith("S-50") && it.substring(2).toInt() in 50121..50320 })
         assertEquals(listOf("Barrel 1", "Barrel 2"), Fuel.dipSeals("b", "", "", 2, 5))
     }
+
+    @Test
+    fun serverAddressGetsTheRightScheme() {
+        assertEquals("http://192.168.1.39:8000", Fuel.serverUrl(" 192.168.1.39:8000/ "))
+        assertEquals("http://10.0.2.2:8000", Fuel.serverUrl("10.0.2.2:8000"))
+        assertEquals("http://172.20.0.5", Fuel.serverUrl("172.20.0.5"))
+        assertEquals("http://localhost:8000", Fuel.serverUrl("localhost:8000"))
+        assertEquals("https://fuel.company.lk", Fuel.serverUrl("fuel.company.lk"))
+        assertEquals("https://172.40.1.1", Fuel.serverUrl("172.40.1.1"))
+        assertEquals("http://fuel.company.lk", Fuel.serverUrl("http://fuel.company.lk"))
+        assertEquals("HTTPS://192.168.1.39", Fuel.serverUrl("HTTPS://192.168.1.39"))
+    }
 }

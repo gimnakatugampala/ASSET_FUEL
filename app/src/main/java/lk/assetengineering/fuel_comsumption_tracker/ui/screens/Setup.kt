@@ -85,7 +85,7 @@ fun EnrollScreen(tablet: Tablet) {
                 } else {
                     Text("Your supervisor creates the setup code in the admin app: Setup › Stores and tablets › Set up a tablet.",
                         fontSize = 17.sp, color = AF.Muted)
-                    Field("Server address", url, { url = it.trim() }, placeholder = "fuel.yourcompany.lk")
+                    Field("Server address", url, { url = it.trim() }, placeholder = "fuel.yourcompany.lk or 192.168.1.39:8000")
                     Field("Setup code (8 letters and numbers)", code, { code = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(8) })
                     Field("Name for this tablet", name, { name = it.take(40) })
                     if (error.isNotEmpty()) Banner(error, Tone.Bad)
