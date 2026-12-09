@@ -85,7 +85,17 @@ export function StoreDetail() {
   const admin = isAdmin();
   const makeCode = () => action.run(async () => setCode(await post(`/admin/stores/${s.id}/enroll-code`)));
   const setDevice = (deviceId: string, active: boolean) => action.run(async () => { await patch(`/admin/devices/${deviceId}`, { active }); await reload(); });
-  const setStore = (active: boolean) => action.run(async () => { await patch(`/admin/stores/${s.id}`, { active }); await reload(); });
+  const [blockers, setBlockers] = useState<string[] | null>(null);
+  const setStore = (active: boolean) => action.run(async () => {
+    if (!active) {
+      // Show everything that must be cleared first, instead of one error at a time.
+      const check = await get<{ blockers: string[] }>(`/admin/stores/${s.id}/close-check`);
+      setBlockers(check.blockers);
+      if (check.blockers.length) return;
+    }
+    await patch(`/admin/stores/${s.id}`, { active });
+    await reload();
+  });
   const setMeter = (has_meter: boolean) => action.run(async () => { await patch(`/admin/stores/${s.id}`, { has_meter }); await reload(); });
   return (
     <Screen title={s.code} back>
@@ -111,6 +121,9 @@ export function StoreDetail() {
           <div className="big">{code.code.slice(0, 4)} {code.code.slice(4)}</div>
           <p className="note">Works once, until {when(code.expires_at)}. A lost or stolen tablet: switch it off above, and it stops syncing at once.</p>
         </div>
+      )}
+      {blockers && blockers.length > 0 && (
+        <div className="banner warn"><b>This store cannot be closed yet</b><ul>{blockers.map((b) => <li key={b}>{b}</li>)}</ul></div>
       )}
       {admin && <div className="actions"><button className="btn danger" onClick={() => setStore(!s.active)}>{s.active ? "Close this store" : "Open this store again"}</button></div>}
     </Screen>
