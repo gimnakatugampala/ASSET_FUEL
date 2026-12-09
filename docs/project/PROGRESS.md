@@ -2,6 +2,9 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22`.
 
+## 2026-12-09 (night)
+- Tablet setup: a server address typed without http:// on the local network (192.168.x.x, 10.x, localhost) now uses http://, not https://. Before, the demo setup failed because the tablet spoke https to the plain-http PC server.
+
 ## 2026-12-09 (evening)
 - Filling station logins removed (the stations are not the company's). Station receipts stay captured on the tablet.
 - Barrel refills as one batch per trip with numbered seals, an arrival count, seal check and random dip checks (see DECISIONS).
