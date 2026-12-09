@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import alerts, bc, excel, health, labels, serialize
+from .. import alerts, bc, excel, health, labels, serialize, statement
 from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
@@ -389,6 +389,30 @@ async def import_assets(file: UploadFile = File(...), user: User = Depends(admin
         db.rollback()
         raise HTTPException(400, "This file could not be read. Save it again as .xlsx and retry.") from error
     audit(db, user.id, "asset.imported", name, f"{result['created']} new, {result['updated']} updated")
+    db.commit()
+    return result
+
+
+@router.post("/stations/{station_id}/statement")
+async def check_statement(station_id: str, start: date, end: date, file: UploadFile = File(...),
+                          user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Match a station's statement (Excel or CSV) with the receipts recorded in the app for those dates."""
+    station = _get(db, Station, station_id, "Station")
+    content = await file.read(MAX_IMPORT + 1)
+    if len(content) > MAX_IMPORT:
+        raise HTTPException(400, "The file is larger than 5 MB")
+    name = file.filename or "statement.xlsx"
+    if not name.lower().endswith((".xlsx", ".csv")):
+        raise HTTPException(400, "Upload an Excel (.xlsx) or CSV file")
+    try:
+        lines = statement.read_lines(name, content)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    except Exception as error:
+        raise HTTPException(400, "This file could not be read. Save it again as .xlsx and retry.") from error
+    result = statement.check(db, station, lines, start, end)
+    audit(db, user.id, "station.statement_checked", station.name,
+          f"{len(lines)} lines, {len(result['not_recorded'])} not recorded, {len(result['not_on_statement'])} not on statement")
     db.commit()
     return result
 

@@ -694,3 +694,27 @@ def test_reports_by_ownership_supplier_work_site_and_efficiency(client, setup, a
     lorry = eff["LN-3374"]
     assert lorry["status"] == "ok" and lorry["value"] == 4.0  # 600 km on the 150 L after the first reading
     assert eff[next(p for p in eff if p != "LN-3374")]["status"] == "insufficient"
+
+
+# ---------------------------------------------------------------- station statement
+
+def test_station_statement_matches_receipts(client, setup, admin):
+    a = outside(setup, 48, "88231")
+    b = outside(setup, 30, "88240")
+    c = outside(setup, 25, "88250")  # recorded, but the station did not bill it
+    sync(client, setup, movements=[a, b, c])
+    day = (date.today() - timedelta(days=1)).strftime("%d/%m/%Y")
+    csv_text = ("Ceypetco Kadawatha statement\n"
+                "Date,Bill No,Vehicle No,Qty (L),Amount\n"
+                f"{day},88231,LN-3374,48.00,\"17,280.00\"\n"
+                f"{day},88240,LN-3374,35.00,12600\n"
+                f"{day},88299,WP-1234,60,21600\n")
+    start = (date.today() - timedelta(days=2)).isoformat()
+    r = client.post(f"/api/v1/admin/stations/{setup['station']['id']}/statement?start={start}&end={date.today().isoformat()}",
+                    headers=admin, files={"file": ("statement.csv", csv_text.encode(), "text/csv")})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["lines"] == 3 and len(out["matched"]) == 2
+    assert [m["difference_ml"] for m in out["matched"]] == [0, 5000]
+    assert out["not_recorded"][0]["receipt"] == "88299" and out["not_on_statement"][0]["reference"] == "88250"
+    assert len(_alerts(client, admin, "statement_unrecorded")) == 1 and len(_alerts(client, admin, "statement_mismatch")) == 1

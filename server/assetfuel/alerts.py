@@ -42,6 +42,8 @@ RULES = {
     "meter_gap": "Pump meter differs from slips",
     "count_overdue": "Stock count overdue",
     "barrel_lost": "Barrel reported lost",
+    "statement_unrecorded": "Station billed fuel with no slip",
+    "statement_mismatch": "Station bill differs from slip",
 }
 
 FINGERPRINT_DISTANCE = 6  # of 64 bits: the same paper photographed again still matches
