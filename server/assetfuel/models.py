@@ -62,6 +62,8 @@ class User(Base):
     store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_email: Mapped[bool] = mapped_column(Boolean, default=True)
+    phone: Mapped[str | None] = mapped_column(String(30))  # for SMS / WhatsApp alerts, with country code
+    notify_text: Mapped[bool] = mapped_column(Boolean, default=False)
     last_seen_at: Mapped[datetime | None] = mapped_column(UTC())
     revision: Mapped[int] = mapped_column(BigInteger, default=0, index=True)
     created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
@@ -415,6 +417,7 @@ class Alert(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(UTC())
     resolution: Mapped[str] = mapped_column(String(250), default="")
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)
+    texted: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class BcEntry(Base):

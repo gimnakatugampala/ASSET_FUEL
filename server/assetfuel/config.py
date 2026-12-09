@@ -64,6 +64,17 @@ class Settings:
     smtp_sender: str = field(default_factory=lambda: _env("SMTP_SENDER"))
     digest_hour: int = field(default_factory=lambda: int(_env("ASSET_FUEL_DIGEST_HOUR", "18")))
 
+    # SMS / WhatsApp alerts. Empty provider = no texts are sent.
+    #   webhook: POST {"to", "text", "channel"} as JSON to TEXT_WEBHOOK_URL (any local SMS gateway or a small relay)
+    #   twilio:  Twilio Messages API (TEXT_CHANNEL=whatsapp sends through WhatsApp)
+    text_provider: str = field(default_factory=lambda: _env("TEXT_PROVIDER").lower())
+    text_channel: str = field(default_factory=lambda: _env("TEXT_CHANNEL", "sms").lower())  # sms | whatsapp
+    text_webhook_url: str = field(default_factory=lambda: _env("TEXT_WEBHOOK_URL"))
+    text_webhook_token: str = field(default_factory=lambda: _env("TEXT_WEBHOOK_TOKEN"))
+    twilio_account_sid: str = field(default_factory=lambda: _env("TWILIO_ACCOUNT_SID"))
+    twilio_auth_token: str = field(default_factory=lambda: _env("TWILIO_AUTH_TOKEN"))
+    twilio_from: str = field(default_factory=lambda: _env("TWILIO_FROM"))
+
     @property
     def bc_enabled(self) -> bool:
         return bool(self.bc_odata_base)
@@ -75,6 +86,10 @@ class Settings:
     @property
     def bc_drafts_enabled(self) -> bool:
         return self.bc_enabled and bool(self.bc_draft_service)
+
+    @property
+    def text_enabled(self) -> bool:
+        return self.text_provider in ("webhook", "twilio")
 
     @property
     def email_enabled(self) -> bool:

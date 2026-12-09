@@ -860,6 +860,9 @@ def update_device(device_id: str, body: DevicePatch, user: User = Depends(admin_
 
 # ---------------------------------------------------------------- people
 
+PHONE = r"^(\+?[0-9 ]{7,20})?$"
+
+
 class UserIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     role: str = Field(pattern="^(admin|office|storekeeper)$")
@@ -869,6 +872,8 @@ class UserIn(BaseModel):
     pin: str | None = Field(default=None, max_length=6)
     store_id: str | None = None
     notify_email: bool = True
+    phone: str | None = Field(default=None, max_length=30, pattern=PHONE)
+    notify_text: bool = False
 
 
 class UserPatch(BaseModel):
@@ -879,6 +884,8 @@ class UserPatch(BaseModel):
     store_id: str | None = None
     active: bool | None = None
     notify_email: bool | None = None
+    phone: str | None = Field(default=None, max_length=30, pattern=PHONE)
+    notify_text: bool | None = None
 
 
 def _apply_secrets(u: User, password: str | None, pin: str | None) -> None:
@@ -899,7 +906,8 @@ def list_users(user: User = Depends(current_user), db: Session = Depends(get_db)
 
 @router.post("/users")
 def create_user(body: UserIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
-    u = User(name=body.name.strip(), role=body.role, email=(body.email or None), notify_email=body.notify_email)
+    u = User(name=body.name.strip(), role=body.role, email=(body.email or None), notify_email=body.notify_email,
+             phone=(body.phone or "").replace(" ", "") or None, notify_text=body.notify_text)
     if body.role == "storekeeper":
         if not body.pin:
             raise HTTPException(400, "Give the storekeeper a 4 to 6 digit PIN")
@@ -927,9 +935,11 @@ def update_user(user_id: str, body: UserPatch, user: User = Depends(admin_user),
     changes = body.model_dump(exclude_unset=True)
     if u.id == user.id and changes.get("active") is False:
         raise HTTPException(400, "You cannot switch off your own account")
-    for name in ("name", "email", "active", "notify_email"):
+    for name in ("name", "email", "active", "notify_email", "notify_text"):
         if name in changes:
             setattr(u, name, changes[name])
+    if "phone" in changes:
+        u.phone = (body.phone or "").replace(" ", "") or None
     if "store_id" in changes and u.role == "storekeeper":
         if body.store_id:
             _get(db, Store, body.store_id, "Store")
@@ -1108,7 +1118,8 @@ def reject_correction(correction_id: str, body: DecisionIn, user: User = Depends
 @router.get("/settings")
 def get_settings(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return {"values": all_settings(db), "defaults": DEFAULT_SETTINGS,
-            "email_enabled": settings.email_enabled, "bc_enabled": settings.bc_enabled}
+            "email_enabled": settings.email_enabled, "bc_enabled": settings.bc_enabled,
+            "text_enabled": settings.text_enabled, "text_channel": settings.text_channel if settings.text_enabled else ""}
 
 
 @router.put("/settings")

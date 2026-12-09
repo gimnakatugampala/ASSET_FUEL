@@ -9,7 +9,7 @@ import logging
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, bc, notify
+from . import alerts, bc, notify, texts
 from .config import settings
 from .db import session
 from .models import JobState
@@ -42,6 +42,8 @@ def tick(now: datetime | None = None) -> None:
         if _due(db, "periodic", timedelta(minutes=15), now):
             alerts.run_periodic(db, now)
             db.commit()
+        if settings.text_enabled:
+            texts.send_alert_texts(db)
         if settings.email_enabled:
             notify.send_instant_alerts(db)
             local = now.astimezone(settings.timezone)

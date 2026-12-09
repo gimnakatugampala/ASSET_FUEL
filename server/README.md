@@ -46,10 +46,18 @@ uvicorn assetfuel.main:create_app --factory --host 0.0.0.0 --port 8080
 | `BC_FIELDS` | none | JSON that renames fields when the published pages use other names, e.g. `{"external_document_no":"External_Document_No"}` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` | email off | Sends high alerts at once and a daily summary to admins |
 | `ASSET_FUEL_DIGEST_HOUR` | `18` | The hour the daily summary is sent |
+| `BC_PURCHASE_LINES_SERVICE` | none (off) | Service name of page 518 Purchase Lines, e.g. `AF_PurchaseLines`. Open diesel POs then show on the tablet under Add fuel |
+| `BC_DRAFT_SERVICE` | none (off) | Service name of page 40 Item Journal, e.g. `AF_ItemJournal`. **The only write to BC.** Turn on only after IT agrees |
+| `BC_DRAFT_TEMPLATE`, `BC_DRAFT_BATCH` | `ITEM`, `ASSETFUEL` | The journal template and batch the draft lines go into |
+| `BC_DRAFT_KINDS` | `issue,receipt` | Which slips become draft lines. Receipts against a PO are never drafted: the office receives the PO |
+| `BC_DRAFT_ISSUE_TYPE`, `BC_DRAFT_RECEIPT_TYPE` | `Negative Adjmt.`, `Positive Adjmt.` | Entry types of the draft lines |
+| `BC_DRAFT_EXTRA` | none | JSON of extra journal fields, e.g. `{"Shortcut_Dimension_2_Code": "asset"}` (`asset`, `site`, `work_site` or a fixed value) |
+| `TEXT_PROVIDER` | none (texts off) | `webhook` (any SMS gateway, JSON `{"to","text","channel"}` to `TEXT_WEBHOOK_URL` with `TEXT_WEBHOOK_TOKEN`) or `twilio` (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`) |
+| `TEXT_CHANNEL` | `sms` | `sms` or `whatsapp`. Admins add their mobile number and switch on "Text me high alerts" in the admin app |
 
 ## Business Central 2019: the one-time setup (read only)
 
-The server only reads from BC. It never posts or changes anything there.
+The server only reads from BC unless the optional draft lines below are switched on. It never posts anything there.
 
 1. In BC, open **Web Services** and add two rows. Tick **Published** on both.
    - Object type Page, object ID **15** (Location List), service name **AF_Locations**.
@@ -65,6 +73,18 @@ How matching works:
 - **Probable match.** There is no slip number, but exactly one waiting slip has the same store location, day and litres. It is marked Posted (probable), which the admin app shows.
 - **Missing in app.** A BC issue at a store location has no slip after 24 hours. A **high** alert is raised: fuel may have been issued without the tablet.
 - **Not posted.** A slip still waits after 10 days. A medium alert asks the office to post it.
+
+### Optional: open purchase orders (read only)
+
+Publish page **518** (Purchase Lines) as **AF_PurchaseLines** and set `BC_PURCHASE_LINES_SERVICE=AF_PurchaseLines`. Each BC read copies the open diesel PO lines (item `BC_ITEM_NO`, outstanding quantity above 0). A line shows on the tablet of the store whose BC location matches. The storekeeper taps it under Add fuel: the PO number and the litres still to come are filled in, so a short delivery is flagged. When BC no longer lists the line (received and posted), it closes here.
+
+### Optional: draft GIN/GRN lines (writes to BC; keep off until IT agrees)
+
+1. Create an item journal batch, for example template **ITEM**, batch **ASSETFUEL**. Nothing posts from it on its own.
+2. Publish page **40** (Item Journal) as **AF_ItemJournal**. Give the `ASSETFUEL` BC user permission to insert item journal lines (still no posting permission).
+3. Set `BC_DRAFT_SERVICE=AF_ItemJournal` (and the template/batch if different). Set `BC_GO_LIVE` so older slips are not drafted.
+4. At each BC read, every new slip is added once as an unposted line: Document No. = slip number, quantity, location, posting date, description. The office opens the batch, checks the lines and posts them. Posting puts the slip number in the ledger, so the slip turns **Posted** on its own.
+
 
 ## Moving data from the old server
 

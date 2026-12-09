@@ -786,3 +786,32 @@ def test_station_statement_matches_receipts(client, setup, admin):
     assert [m["difference_ml"] for m in out["matched"]] == [0, 5000]
     assert out["not_recorded"][0]["receipt"] == "88299" and out["not_on_statement"][0]["reference"] == "88250"
     assert len(_alerts(client, admin, "statement_unrecorded")) == 1 and len(_alerts(client, admin, "statement_mismatch")) == 1
+
+
+# ---------------------------------------------------------------- SMS / WhatsApp
+
+class FakeTexts:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, to, text):
+        self.sent.append((to, text))
+
+
+def test_alert_texts_go_once_to_admins_who_asked(client, setup, admin, monkeypatch):
+    from assetfuel import texts
+    me = client.get("/api/v1/auth/me", headers=admin).json()
+    assert client.patch(f"/api/v1/admin/users/{me['id']}", headers=admin, json={"phone": "+94 77 123 4567"}).status_code == 200
+    assert client.patch(f"/api/v1/admin/users/{me['id']}", headers=admin, json={"phone": "call me"}).status_code == 422
+    sync(client, setup, movements=[issue(setup, 350)])  # more than the 300 L tank: high alert
+    fake = FakeTexts()
+    with session() as db:
+        assert texts.send_alert_texts(db, fake) == 0  # nobody asked for texts yet
+    client.patch(f"/api/v1/admin/users/{me['id']}", headers=admin, json={"notify_text": True})
+    sync(client, setup, movements=[issue(setup, 340, hours_ago=1, asset="digger"), issue(setup, 900, asset="digger")])
+    with session() as db:
+        assert texts.send_alert_texts(db, fake) == 1
+        assert texts.send_alert_texts(db, fake) == 0  # each alert is texted once
+    assert fake.sent[0][0] == "+94771234567" and fake.sent[0][1].startswith("Asset Fuel alert:")
+    with session() as db:
+        assert texts.provider() is None  # switched off until a provider is set
