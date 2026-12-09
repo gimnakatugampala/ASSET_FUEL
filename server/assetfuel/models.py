@@ -433,6 +433,39 @@ class BcEntry(Base):
     fetched_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
 
 
+class ExpectedDelivery(Revisioned, Base):
+    """An open Business Central purchase order line for diesel, copied read-only.
+
+    Tablets show it under Add fuel so the storekeeper can pick it: the PO number and the
+    litres still to come are filled in. BC stays the record; this copy is refreshed each sync.
+    status: open (litres still outstanding) | received (a receipt in the app used it) | closed (gone from BC)
+    """
+    __tablename__ = "expected_delivery"
+    id: Mapped[str] = mapped_column(String(60), primary_key=True)  # "<document no>/<line no>"
+    document_no: Mapped[str] = mapped_column(String(40), index=True)
+    line_no: Mapped[int] = mapped_column(Integer, default=0)
+    vendor: Mapped[str] = mapped_column(String(120), default="")
+    location_code: Mapped[str] = mapped_column(String(20), default="")
+    store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"), index=True)
+    outstanding_ml: Mapped[int] = mapped_column(BigInteger, default=0)
+    expected_date: Mapped[str] = mapped_column(String(10), default="")
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)
+    movement_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"))
+    fetched_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
+class BcDraft(Base):
+    """One draft journal line this server wrote to Business Central for a slip (write-back, off by default)."""
+    __tablename__ = "bc_draft"
+    movement_id: Mapped[str] = mapped_column(ForeignKey("movement.id"), primary_key=True)
+    template: Mapped[str] = mapped_column(String(20), default="")
+    batch: Mapped[str] = mapped_column(String(20), default="")
+    line_no: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(10), default="written")  # written | failed
+    error: Mapped[str] = mapped_column(String(250), default="")
+    written_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
 class Setting(Base):
     __tablename__ = "setting"
     key: Mapped[str] = mapped_column(String(60), primary_key=True)

@@ -47,6 +47,14 @@ class Settings:
     bc_go_live: date | None = field(default_factory=lambda: _env_date("BC_GO_LIVE"))
     bc_ca_bundle: str = field(default_factory=lambda: _env("BC_CA_BUNDLE"))
     bc_sync_minutes: int = field(default_factory=lambda: int(_env("BC_SYNC_MINUTES", "15")))
+    # Open purchase order lines (page 518 Purchase Lines). Empty = not read.
+    bc_purchase_lines_service: str = field(default_factory=lambda: _env("BC_PURCHASE_LINES_SERVICE"))
+    # Draft journal lines written to BC for the office to check and post (page 40 Item Journal).
+    # Empty = nothing is ever written. Turn on only after IT agrees the journal, batch and fields.
+    bc_draft_service: str = field(default_factory=lambda: _env("BC_DRAFT_SERVICE"))
+    bc_draft_template: str = field(default_factory=lambda: _env("BC_DRAFT_TEMPLATE", "ITEM"))
+    bc_draft_batch: str = field(default_factory=lambda: _env("BC_DRAFT_BATCH", "ASSETFUEL"))
+    bc_draft_kinds: list[str] = field(default_factory=lambda: _env_list("BC_DRAFT_KINDS") or ["issue", "receipt"])
 
     # Email alerts. Leave the host empty to switch email off.
     smtp_host: str = field(default_factory=lambda: _env("SMTP_HOST"))
@@ -59,6 +67,14 @@ class Settings:
     @property
     def bc_enabled(self) -> bool:
         return bool(self.bc_odata_base)
+
+    @property
+    def bc_po_enabled(self) -> bool:
+        return self.bc_enabled and bool(self.bc_purchase_lines_service)
+
+    @property
+    def bc_drafts_enabled(self) -> bool:
+        return self.bc_enabled and bool(self.bc_draft_service)
 
     @property
     def email_enabled(self) -> bool:

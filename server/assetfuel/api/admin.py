@@ -21,7 +21,7 @@ from ..db import get_db
 from ..deps import admin_user, current_user
 from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
                       next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
-from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, Evidence, EvidenceRequest, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
+from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, Evidence, EvidenceRequest, AuditLog, BcDraft, BcEntry, CorrectionRequest, Device, EnrollCode, ExpectedDelivery, JobState, Location,
                       MeterReading, Movement, Photo, Setting, Signature, Station, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
@@ -245,7 +245,12 @@ def _erp_status(db: Session) -> dict:
     pending = db.scalar(select(func.count()).select_from(Movement).where(
         Movement.kind.in_(("issue", "receipt")), Movement.erp_status == "pending")) or 0
     missing = db.scalar(select(func.count()).select_from(BcEntry).where(BcEntry.movement_id.is_(None))) or 0
+    drafted = db.scalar(select(func.count()).select_from(BcDraft).where(BcDraft.status == "written")) or 0
+    draft_failed = db.scalar(select(func.count()).select_from(BcDraft).where(BcDraft.status == "failed")) or 0
     return {"enabled": settings.bc_enabled, "go_live": settings.bc_go_live.isoformat() if settings.bc_go_live else None,
+            "purchase_orders": settings.bc_po_enabled, "drafts": settings.bc_drafts_enabled,
+            "drafts_written": drafted, "drafts_failed": draft_failed,
+            "draft_batch": f"{settings.bc_draft_template} / {settings.bc_draft_batch}" if settings.bc_drafts_enabled else "",
             "last_run_at": serialize.dt_to_ms(state.last_run_at) if state and state.last_run_at else None,
             "last_ok_at": serialize.dt_to_ms(state.last_ok_at) if state and state.last_ok_at else None,
             "last_error": state.last_error if state else "", "waiting": pending, "missing_in_app": missing}
@@ -259,7 +264,19 @@ def erp_overview(user: User = Depends(current_user), db: Session = Depends(get_d
     posted = db.scalars(select(Movement).where(Movement.erp_status == "posted")
                         .order_by(Movement.erp_posted_at.desc()).limit(100)).all()
     missing = db.scalars(select(BcEntry).where(BcEntry.movement_id.is_(None)).order_by(BcEntry.entry_no.desc()).limit(200)).all()
-    return {"status": _erp_status(db), "waiting": [serialize.movement(m, names) for m in waiting],
+    drafts = {d.movement_id: d for d in db.scalars(select(BcDraft).where(BcDraft.movement_id.in_([m.id for m in waiting])))}
+    deliveries = db.scalars(select(ExpectedDelivery).where(ExpectedDelivery.status != "closed")
+                            .order_by(ExpectedDelivery.expected_date, ExpectedDelivery.document_no)).all()
+    stores = {s.id: s.code for s in db.scalars(select(Store))}
+
+    def waiting_row(m):
+        row = serialize.movement(m, names)
+        d = drafts.get(m.id)
+        row["bc_draft"] = {"status": d.status, "line_no": d.line_no, "error": d.error} if d else None
+        return row
+    return {"status": _erp_status(db), "waiting": [waiting_row(m) for m in waiting],
+            "expected_deliveries": [{**serialize.expected_delivery(d), "store_code": stores.get(d.store_id or "")}
+                                    for d in deliveries],
             "posted": [serialize.movement(m, names) for m in posted], "missing_in_app": [serialize.bc_entry(e) for e in missing]}
 
 

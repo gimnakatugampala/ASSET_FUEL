@@ -403,6 +403,74 @@ def test_unposted_slip_alert_and_manual_link(client, setup, admin, monkeypatch):
     assert alerts(client, admin, "slip_unposted") == []
 
 
+class FakeBcWrite:
+    def __init__(self, lines=(), journal=()):
+        self.lines, self.journal, self.posted = list(lines), list(journal), []
+
+    def get_all(self, service, params):
+        return self.lines if service == "AF_PurchaseLines" else self.journal
+
+    def post(self, service, body):
+        self.posted.append(body)
+        self.journal.append(body)
+        return body
+
+
+def po_line(doc, line, litres, location="KDW-FUEL1", date_="2026-12-10"):
+    return {"Document_Type": "Order", "Document_No": doc, "Line_No": line, "Type": "Item", "No": "800052",
+            "Buy_from_Vendor_No": "V-CPC", "Location_Code": location, "Outstanding_Quantity": litres,
+            "Expected_Receipt_Date": date_}
+
+
+def test_bc_open_purchase_orders_reach_the_tablet_and_close(client, setup, admin, monkeypatch):
+    monkeypatch.setattr(bc.settings, "bc_odata_base", "https://bc.example/x")
+    monkeypatch.setattr(bc.settings, "bc_purchase_lines_service", "AF_PurchaseLines")
+    fake = FakeBcWrite([po_line("PO-2001", 10000, 6600), po_line("PO-2002", 10000, 3300, location="CRSH01")])
+    with session() as db:
+        assert bc.sync_purchase_lines(db, fake) == 2
+    pos = sync(client, setup)["expected_deliveries"]
+    assert [(p["document_no"], p["outstanding_ml"]) for p in pos] == [("PO-2001", 6_600_000)]  # only this store's
+    receipt = {"id": uid(), "kind": "receipt", "slip_no": "GRN-KDW-A00002", "occurred_at": at(1),
+               "litres_ml": 6_500_000, "reference": "po-2001", "recorded_by": setup["keeper"]["id"]}
+    out = sync(client, setup, movements=[receipt], cursor=0)
+    assert out["accepted"] == [receipt["id"]]
+    po = next(p for p in out["expected_deliveries"] if p["document_no"] == "PO-2001")
+    assert po["status"] == "received" and po["movement_id"] == receipt["id"]
+    with session() as db:
+        assert db.get(Movement, receipt["id"]).expected_ml == 6_600_000  # filled from the PO: short delivery shows
+    # BC posts the receipt: the line leaves the open list and closes here
+    fake.lines = [po_line("PO-2002", 10000, 3300, location="CRSH01")]
+    with session() as db:
+        bc.sync_purchase_lines(db, fake)
+    erp = client.get("/api/v1/admin/erp", headers=admin).json()
+    assert [d["document_no"] for d in erp["expected_deliveries"]] == ["PO-2002"]
+    assert erp["status"]["purchase_orders"] is True and erp["status"]["drafts"] is False
+
+
+def test_bc_draft_lines_are_written_once_and_only_when_switched_on(client, setup, admin, monkeypatch):
+    monkeypatch.setattr(bc.settings, "bc_odata_base", "https://bc.example/x")
+    gin = issue(setup, 120, slip="GIN-KDW-A00031")
+    site = issue(setup, 60, asset="site", hours_ago=2)
+    sync(client, setup, movements=[gin, site])
+    fake = FakeBcWrite(journal=[{"Document_No": "GIN-OLD", "Line_No": 30000, "Journal_Template_Name": "ITEM",
+                                 "Journal_Batch_Name": "ASSETFUEL"}])
+    with session() as db:
+        monkeypatch.setattr(bc, "BcClient", lambda: fake)
+        monkeypatch.setattr(bc, "sync_locations", lambda db, c: 0)
+        monkeypatch.setattr(bc, "sync_ledger", lambda db, c: 0)
+        assert "drafts" not in bc.run_sync(db)  # switched off: nothing written
+        assert fake.posted == []
+        monkeypatch.setattr(bc.settings, "bc_draft_service", "AF_ItemJournal")
+        assert bc.run_sync(db)["drafts"] == {"written": 2, "failed": 0}
+        assert bc.run_sync(db)["drafts"] == {"written": 0, "failed": 0}  # never twice
+    first = next(b for b in fake.posted if b["Document_No"] == "GIN-KDW-A00031")
+    assert first["Entry_Type"] == "Negative Adjmt." and first["Quantity"] == 120 and first["Line_No"] == 50000  # after the older site slip (40000)
+    assert first["Location_Code"] == "KDW-FUEL1" and first["Item_No"] == "800052"
+    erp = client.get("/api/v1/admin/erp", headers=admin).json()
+    assert {w["bc_draft"]["status"] for w in erp["waiting"]} == {"written"}
+    assert erp["status"]["drafts_written"] == 2
+
+
 def test_bc_switched_off_reports_clearly(client, setup, admin):
     r = client.post("/api/v1/admin/erp/sync", headers=admin).json()
     assert r["ok"] is False and "switched off" in r["error"]

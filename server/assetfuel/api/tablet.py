@@ -13,12 +13,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import alerts, serialize
+from .. import alerts, bc, serialize
 from ..config import settings
 from ..db import get_db
 from ..deps import current_device
 from ..ledger import (all_settings, audit, content_hash, ms_to_dt, next_revision, store_stock_ml, touch)
-from ..models import (BARREL_STATUSES, Asset, Barrel, BarrelEvent, CorrectionRequest, Evidence, EvidenceRequest, Device, EnrollCode, Location, MeterReading, Movement, Photo, Reprint,
+from ..models import (BARREL_STATUSES, Asset, Barrel, BarrelEvent, CorrectionRequest, Evidence, EvidenceRequest, Device, ExpectedDelivery, EnrollCode, Location, MeterReading, Movement, Photo, Reprint,
                       Signature, Station, StockCount, Store, User)
 from ..security import new_device_token, token_hash
 
@@ -333,6 +333,7 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
         db.add(Signature(movement_id=m.id, role=role, png=png, sha256=hashlib.sha256(png).hexdigest()))
     db.flush()
     db.refresh(m)
+    bc.use_expected_delivery(db, m)
     alerts.check_movement(db, m)
     return m
 
@@ -539,10 +540,12 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
     meters = db.scalars(select(MeterReading).where(MeterReading.revision > cursor, MeterReading.store_id.in_(tank_ids))
                         .order_by(MeterReading.occurred_at)).all()
     barrels = db.scalars(select(Barrel).where(Barrel.revision > cursor, Barrel.store_id.in_(tank_ids))).all()
+    deliveries = db.scalars(select(ExpectedDelivery).where(ExpectedDelivery.revision > cursor,
+                                                           ExpectedDelivery.store_id.in_(tank_ids))).all()
     asks = db.scalars(select(EvidenceRequest).join(Movement, EvidenceRequest.movement_id == Movement.id).where(
         EvidenceRequest.revision > cursor, or_(Movement.store_id.in_(tank_ids), Movement.device_id == device.id))).all()
     revisions = [cursor] + [r.revision for group in (assets, locations, stations, keepers, movements, counts, corrections, meters,
-                                                     barrels, asks) for r in group]
+                                                     barrels, asks, deliveries) for r in group]
     more = len(movements) == 500
     new_cursor = max(revisions) if not more else movements[-1].revision
     names = {u.id: u.name for u in db.scalars(select(User).where(User.role == "storekeeper"))}
@@ -556,6 +559,7 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         "meters": [serialize.meter(r) for r in meters],
         "barrels": [serialize.barrel(b) for b in barrels],
         "evidence_requests": [serialize.evidence_request(r) for r in asks],
+        "expected_deliveries": [serialize.expected_delivery(d) for d in deliveries],
         "assets": [serialize.asset(a) for a in assets],
         "locations": [serialize.location(l) for l in locations],
         "stations": [serialize.station(s) for s in stations],
