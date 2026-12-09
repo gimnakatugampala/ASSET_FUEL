@@ -56,10 +56,11 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120))
     username: Mapped[str | None] = mapped_column(String(80), unique=True)
     email: Mapped[str | None] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(20))  # admin | office | storekeeper
+    role: Mapped[str] = mapped_column(String(20))  # admin | office | storekeeper | station
     password_hash: Mapped[str | None] = mapped_column(String(300))
     pin_hash: Mapped[str | None] = mapped_column(String(300))
     store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"))
+    station_id: Mapped[str | None] = mapped_column(ForeignKey("station.id"))  # role "station": the attendant's station
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_email: Mapped[bool] = mapped_column(Boolean, default=True)
     phone: Mapped[str | None] = mapped_column(String(30))  # for SMS / WhatsApp alerts, with country code
@@ -95,6 +96,8 @@ class Store(Revisioned, Base):
     # How this store handles barrels: disposable (single use), litres (counted only in litres),
     # tracked (each reusable barrel has its own QR label and status).
     barrel_mode: Mapped[str] = mapped_column(String(12), default="litres")
+    # A level sensor in the tank posts readings with this key (only its hash is kept).
+    sensor_key_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     location: Mapped[Location] = relationship()
 
 
@@ -134,6 +137,7 @@ class Asset(Revisioned, Base):
     rental_supplier: Mapped[str] = mapped_column(String(120), default="")
     tank_ml: Mapped[int | None] = mapped_column(BigInteger)
     home_location_code: Mapped[str | None] = mapped_column(String(20))
+    fuel_card_no: Mapped[str | None] = mapped_column(String(30), unique=True)  # the station fleet card, if it has one
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     label_printed_at: Mapped[datetime | None] = mapped_column(UTC())
     label_printed_by: Mapped[str | None] = mapped_column(String(120))
@@ -141,7 +145,7 @@ class Asset(Revisioned, Base):
 
 
 class Station(Revisioned, Base):
-    """An outside filling station. No login, no QR."""
+    """An outside filling station. Its attendants may get a login (role "station") to confirm fills."""
     __tablename__ = "station"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(120))
@@ -467,6 +471,40 @@ class BcDraft(Base):
     status: Mapped[str] = mapped_column(String(10), default="written")  # written | failed
     error: Mapped[str] = mapped_column(String(250), default="")
     written_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
+class StationFill(Base):
+    """A fill that a filling station attendant confirmed in the station page.
+
+    Not a stock movement: it is the station's own word, matched to the storekeeper's outside-fuel slip.
+    status: open (no slip yet) | matched | differs (a slip with the same receipt has other litres or vehicle)
+    """
+    __tablename__ = "station_fill"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    station_id: Mapped[str] = mapped_column(ForeignKey("station.id"), index=True)
+    asset_id: Mapped[str | None] = mapped_column(ForeignKey("asset.id"), index=True)
+    card_no: Mapped[str] = mapped_column(String(30), default="")
+    litres_ml: Mapped[int] = mapped_column(BigInteger)
+    reference: Mapped[str] = mapped_column(String(80), default="")  # station receipt number
+    reading: Mapped[str] = mapped_column(String(30), default="")
+    occurred_at: Mapped[datetime] = mapped_column(UTC(), index=True)
+    recorded_by: Mapped[str] = mapped_column(ForeignKey("user_account.id"))
+    movement_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"), index=True)
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)
+    created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    station: Mapped[Station] = relationship()
+    asset: Mapped[Asset | None] = relationship()
+
+
+class SensorReading(Base):
+    """A tank level reading from a level sensor."""
+    __tablename__ = "sensor_reading"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("store.id"), index=True)
+    level_ml: Mapped[int] = mapped_column(BigInteger)
+    occurred_at: Mapped[datetime] = mapped_column(UTC(), index=True)
+    received_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    checked: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
 
 
 class Setting(Base):

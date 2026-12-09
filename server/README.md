@@ -86,6 +86,35 @@ Publish page **518** (Purchase Lines) as **AF_PurchaseLines** and set `BC_PURCHA
 4. At each BC read, every new slip is added once as an unposted line: Document No. = slip number, quantity, location, posting date, description. The office opens the batch, checks the lines and posts them. Posting puts the slip number in the ledger, so the slip turns **Posted** on its own.
 
 
+## Filling station logins
+
+An admin adds a person with the role **Filling station** and picks the station. The attendant opens the admin web app on any phone and signs in; they see one page only: find a company vehicle by plate or fuel card, type the litres and the receipt number, save. They cannot see anything else.
+
+Each confirmed fill is matched with the storekeeper's outside-fuel slip (same station and receipt number, or same vehicle, day and litres within 0.5 L):
+
+- **Matched**: nothing to do.
+- **Differs** (same receipt, other litres or vehicle): a **high** alert.
+- **No slip** after `station_fill_hours` (24): a medium alert.
+
+Vehicles can carry a **fuel card number** (Setup → Vehicles). A station login can find a vehicle by its card, and an unknown card is refused. Station statements with a card column name the vehicle by its card.
+
+## Tank level sensors
+
+On a store's page an admin taps **Connect** under *Tank level sensor* and gets a key (shown once). The sensor, or a small gateway beside it, posts readings:
+
+```
+POST /api/v1/sensor/readings
+Authorization: Bearer <key>
+{"level_litres": 1234.5}
+{"readings": [{"level_litres": 1234.5, "occurred_at": 1765000000000}]}
+```
+
+Two hours after each reading (so tablets have sent their slips), the server compares it:
+
+- Level fell more than the slips explain by over `sensor_gap_litres` (30 L): **high** alert, fuel left with no slip.
+- Level rose more than the receipts explain: medium alert, a delivery may be unrecorded.
+- Latest level against recorded stock: medium alert once a day if they differ.
+
 ## Moving data from the old server
 
 ```powershell

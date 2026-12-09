@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
-from .api import admin, auth, tablet
+from .api import admin, auth, sensor, station, tablet
 from .config import settings
 from .db import create_all, init_engine
 from .jobs import Runner
@@ -37,6 +37,8 @@ def create_app(database_url: str | None = None, run_jobs: bool | None = None) ->
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(tablet.router)
+    app.include_router(station.router)
+    app.include_router(sensor.router)
 
     @app.get("/api/v1/health")
     def health():

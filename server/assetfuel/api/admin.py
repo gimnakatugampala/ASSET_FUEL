@@ -5,6 +5,7 @@ can approve, change setup, change settings or resolve alerts.
 """
 from __future__ import annotations
 
+import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -20,9 +21,9 @@ from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
 from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
-                      next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
+                      next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, setting_float, store_stock_ml, touch)
 from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, Evidence, EvidenceRequest, AuditLog, BcDraft, BcEntry, CorrectionRequest, Device, EnrollCode, ExpectedDelivery, JobState, Location,
-                      MeterReading, Movement, Photo, Setting, Signature, Station, StockCount, Store, User)
+                      MeterReading, Movement, Photo, SensorReading, Setting, Signature, Station, StationFill, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -317,6 +318,7 @@ class AssetIn(BaseModel):
     rental_supplier: str = Field(default="", max_length=120)
     tank_litres: float | None = Field(default=None, ge=0, le=20000)
     home_location_code: str | None = Field(default=None, max_length=20)
+    fuel_card_no: str | None = Field(default=None, max_length=30)
 
 
 class AssetPatch(BaseModel):
@@ -326,7 +328,21 @@ class AssetPatch(BaseModel):
     rental_supplier: str | None = Field(default=None, max_length=120)
     tank_litres: float | None = Field(default=None, ge=0, le=20000)
     home_location_code: str | None = Field(default=None, max_length=20)
+    fuel_card_no: str | None = Field(default=None, max_length=30)
     active: bool | None = None
+
+
+def _card(value: str | None) -> str | None:
+    return "".join(ch for ch in (value or "").upper() if ch.isalnum()) or None
+
+
+def _check_card(db: Session, card: str | None, asset_id: str | None = None) -> str | None:
+    card = _card(card)
+    if card:
+        other = db.scalar(select(Asset).where(Asset.fuel_card_no == card))
+        if other is not None and other.id != asset_id:
+            raise HTTPException(400, f"Fuel card {card} belongs to {other.plate}")
+    return card
 
 
 @router.get("/assets")
@@ -335,7 +351,8 @@ def list_assets(q: str | None = Query(default=None, max_length=40), kind: str | 
     query = select(Asset)
     if q:
         like = f"%{q.strip().upper()}%"
-        query = query.where(or_(Asset.plate.like(like), Asset.code.like(like), Asset.plate_digits.like(f"%{q.strip()}%")))
+        query = query.where(or_(Asset.plate.like(like), Asset.code.like(like), Asset.plate_digits.like(f"%{q.strip()}%"),
+                                Asset.fuel_card_no.like(f"%{_card(q) or '-'}%")))
     if kind:
         query = query.where(Asset.kind == kind)
     if active is not None:
@@ -361,7 +378,8 @@ def create_asset(body: AssetIn, user: User = Depends(admin_user), db: Session = 
     a = Asset(code=new_asset_code(db, body.kind), kind=body.kind, plate=plate, plate_digits=plate_digits(plate),
               asset_type=body.asset_type.strip() or body.kind.title(), ownership=body.ownership,
               rental_supplier=body.rental_supplier.strip() if body.ownership == "rented" else "",
-              tank_ml=_ml(body.tank_litres), home_location_code=(body.home_location_code or None))
+              tank_ml=_ml(body.tank_litres), home_location_code=(body.home_location_code or None),
+              fuel_card_no=_check_card(db, body.fuel_card_no))
     db.add(a)
     touch(db, a)
     audit(db, user.id, "asset.created", a.code, plate)
@@ -381,6 +399,8 @@ def update_asset(asset_id: str, body: AssetPatch, user: User = Depends(admin_use
             setattr(a, name, changes[name])
     if "tank_litres" in changes:
         a.tank_ml = _ml(body.tank_litres)
+    if "fuel_card_no" in changes:
+        a.fuel_card_no = _check_card(db, body.fuel_card_no, a.id)
     if a.ownership == "company":
         a.rental_supplier = ""
     touch(db, a)
@@ -596,8 +616,11 @@ def list_stores(user: User = Depends(current_user), db: Session = Depends(get_db
             Movement.store_id == s.id, Movement.kind == "issue", Movement.occurred_at >= today)) or 0)
         last = db.scalars(select(MeterReading).where(MeterReading.store_id == s.id)
                           .order_by(MeterReading.occurred_at.desc()).limit(1)).first()
+        sensor = db.scalars(select(SensorReading).where(SensorReading.store_id == s.id)
+                            .order_by(SensorReading.occurred_at.desc()).limit(1)).first()
         out.append({**serialize.store(s, store_stock_ml(db, s.id)), "issued_today_ml": issued,
-                    "last_meter": serialize.meter(last) if last else None,
+                    "last_meter": serialize.meter(last) if last else None, "has_sensor": bool(s.sensor_key_hash),
+                    "last_sensor": {"level_ml": sensor.level_ml, "occurred_at": serialize.dt_to_ms(sensor.occurred_at)} if sensor else None,
                     "devices": [{"id": d.id, "name": d.name, "letter": d.letter, "active": d.active,
                                  "last_seen_at": serialize.dt_to_ms(d.last_seen_at) if d.last_seen_at else None}
                                 for d in devices]})
@@ -626,6 +649,51 @@ def create_store(body: StoreIn, user: User = Depends(admin_user), db: Session = 
     audit(db, user.id, "store.created", code, f"opening {litres(opening)} L")
     db.commit()
     return serialize.store(s, store_stock_ml(db, s.id))
+
+
+@router.get("/station-fills")
+def station_fills(days: int = Query(default=7, ge=1, le=62), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Fills that station logins confirmed, with whether a storekeeper slip matches each one."""
+    from .station import fill_row
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.scalars(select(StationFill).where(StationFill.occurred_at >= since).order_by(StationFill.occurred_at.desc()).limit(500)).all()
+    names = {st.id: st.name for st in db.scalars(select(Station))}
+    return [{**fill_row(f), "station_name": names.get(f.station_id)} for f in rows]
+
+
+@router.post("/stores/{store_id}/sensor-key")
+def new_sensor_key(store_id: str, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """A new key for this tank's level sensor. Shown once; an older key stops working."""
+    s = _get(db, Store, store_id, "Store")
+    key = "afs_" + secrets.token_urlsafe(24)
+    s.sensor_key_hash = token_hash(key)
+    touch(db, s)
+    audit(db, user.id, "store.sensor_key", s.code)
+    db.commit()
+    return {"key": key, "url": "/api/v1/sensor/readings"}
+
+
+@router.delete("/stores/{store_id}/sensor-key")
+def remove_sensor_key(store_id: str, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    s = _get(db, Store, store_id, "Store")
+    s.sensor_key_hash = None
+    touch(db, s)
+    audit(db, user.id, "store.sensor_key_removed", s.code)
+    db.commit()
+    return {"removed": True}
+
+
+@router.get("/stores/{store_id}/sensor")
+def sensor_readings(store_id: str, days: int = Query(default=3, ge=1, le=31), user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    """Sensor levels with the recorded stock at the same moment."""
+    s = _get(db, Store, store_id, "Store")
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.scalars(select(SensorReading).where(SensorReading.store_id == s.id, SensorReading.occurred_at >= since)
+                      .order_by(SensorReading.occurred_at.desc()).limit(500)).all()
+    return {"store": serialize.store(s, store_stock_ml(db, s.id)), "tolerance_ml": int(setting_float(db, "sensor_gap_litres") * 1000),
+            "readings": [{"level_ml": r.level_ml, "occurred_at": serialize.dt_to_ms(r.occurred_at),
+                          "recorded_ml": alerts._recorded_at(db, s.id, r.occurred_at)} for r in rows]}
 
 
 @router.patch("/stores/{store_id}")
@@ -865,12 +933,13 @@ PHONE = r"^(\+?[0-9 ]{7,20})?$"
 
 class UserIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    role: str = Field(pattern="^(admin|office|storekeeper)$")
+    role: str = Field(pattern="^(admin|office|storekeeper|station)$")
     username: str | None = Field(default=None, max_length=80)
     email: str | None = Field(default=None, max_length=200)
     password: str | None = Field(default=None, max_length=200)
     pin: str | None = Field(default=None, max_length=6)
     store_id: str | None = None
+    station_id: str | None = None
     notify_email: bool = True
     phone: str | None = Field(default=None, max_length=30, pattern=PHONE)
     notify_text: bool = False
@@ -882,6 +951,7 @@ class UserPatch(BaseModel):
     password: str | None = Field(default=None, max_length=200)
     pin: str | None = Field(default=None, max_length=6)
     store_id: str | None = None
+    station_id: str | None = None
     active: bool | None = None
     notify_email: bool | None = None
     phone: str | None = Field(default=None, max_length=30, pattern=PHONE)
@@ -915,9 +985,14 @@ def create_user(body: UserIn, user: User = Depends(admin_user), db: Session = De
             _get(db, Store, body.store_id, "Store")
         u.store_id = body.store_id
     else:
+        if body.role == "station":
+            if not body.station_id:
+                raise HTTPException(400, "Choose the filling station this login is for")
+            _get(db, Station, body.station_id, "Station")
+            u.station_id, u.notify_email = body.station_id, False
         username = (body.username or "").strip().lower()
         if not username or not body.password:
-            raise HTTPException(400, "Admin and office accounts need a user name and a password")
+            raise HTTPException(400, "Admin, office and station accounts need a user name and a password")
         if db.scalar(select(User.id).where(User.username == username)):
             raise HTTPException(400, f"User name {username} is taken")
         u.username = username
@@ -940,6 +1015,9 @@ def update_user(user_id: str, body: UserPatch, user: User = Depends(admin_user),
             setattr(u, name, changes[name])
     if "phone" in changes:
         u.phone = (body.phone or "").replace(" ", "") or None
+    if "station_id" in changes and u.role == "station":
+        _get(db, Station, body.station_id or "", "Station")
+        u.station_id = body.station_id
     if "store_id" in changes and u.role == "storekeeper":
         if body.store_id:
             _get(db, Store, body.store_id, "Store")

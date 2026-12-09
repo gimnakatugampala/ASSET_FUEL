@@ -8,7 +8,7 @@ from .models import Alert, Asset, BcEntry, CorrectionRequest, Location, Movement
 def asset(a: Asset) -> dict:
     return {"id": a.id, "code": a.code, "kind": a.kind, "plate": a.plate, "plate_digits": a.plate_digits,
             "asset_type": a.asset_type, "ownership": a.ownership, "rental_supplier": a.rental_supplier,
-            "tank_ml": a.tank_ml, "home_location_code": a.home_location_code, "active": a.active,
+            "tank_ml": a.tank_ml, "home_location_code": a.home_location_code, "fuel_card_no": a.fuel_card_no, "active": a.active,
             "label_printed_at": dt_to_ms(a.label_printed_at), "label_printed_by": a.label_printed_by}
 
 
@@ -33,7 +33,7 @@ def store(s: Store, stock_ml: int | None = None) -> dict:
 def user(u: User) -> dict:
     return {"id": u.id, "name": u.name, "username": u.username, "email": u.email, "role": u.role,
             "store_id": u.store_id, "active": u.active, "has_pin": bool(u.pin_hash),
-            "notify_email": u.notify_email, "phone": u.phone, "notify_text": u.notify_text, "last_seen_at": dt_to_ms(u.last_seen_at)}
+            "notify_email": u.notify_email, "station_id": u.station_id, "phone": u.phone, "notify_text": u.notify_text, "last_seen_at": dt_to_ms(u.last_seen_at)}
 
 
 def storekeeper_for_tablet(u: User) -> dict:

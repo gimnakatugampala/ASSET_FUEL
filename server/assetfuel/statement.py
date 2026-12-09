@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from .alerts import raise_alert
 from .config import settings
 from .ledger import litres, plate_key
-from .models import Movement, Station
+from .models import Asset, Movement, Station
 
 HEADERS = {
     "date": ("date", "txn date", "transaction date", "bill date", "date & time", "date and time"),
@@ -27,6 +27,7 @@ HEADERS = {
     "plate": ("vehicle", "vehicle no", "vehicle no.", "plate", "registration", "veh no"),
     "litres": ("litres", "liters", "qty", "quantity", "qty (l)", "volume", "ltrs"),
     "amount": ("amount", "value", "total", "amount (rs)", "rs", "net amount"),
+    "card": ("card", "card no", "card no.", "card number", "fuel card", "fleet card"),
 }
 
 
@@ -69,7 +70,8 @@ def read_lines(filename: str, content: bytes) -> list[dict]:
             continue
         amount = _number(get("amount"))
         out.append({"row": n, "date": _day(get("date")), "receipt": get("receipt").strip().upper().lstrip("0") or "",
-                    "plate": get("plate").upper(), "litres_ml": round(qty * 1000),
+                    "plate": get("plate").upper(), "card": "".join(ch for ch in get("card").upper() if ch.isalnum()),
+                    "litres_ml": round(qty * 1000),
                     "amount_cents": round(amount * 100) if amount is not None else None})
     return out
 
@@ -81,6 +83,12 @@ def check(db: Session, station: Station, lines: list[dict], start: date, end: da
                                                 Movement.occurred_at >= since, Movement.occurred_at < until)).all()
     unused = {m.id: m for m in records}
     matched, missing = [], []
+    # A fleet card number on the statement names the vehicle even when the plate column is empty.
+    cards = {a.fuel_card_no: a for a in db.scalars(select(Asset).where(Asset.fuel_card_no.is_not(None)))}
+    for line in lines:
+        card_asset = cards.get(line.get("card") or "")
+        if card_asset is not None and not line["plate"]:
+            line["plate"] = card_asset.plate
     tolerance = 500  # 0.5 L of rounding on a station bill
     for line in lines:
         m = None
@@ -114,7 +122,7 @@ def check(db: Session, station: Station, lines: list[dict], start: date, end: da
         raise_alert(db, "statement_unrecorded", "high",
                     f"{station.name} billed {litres(line['litres_ml'])} L with no slip in the app",
                     f"Statement row {line['row']}: {line['date'] or 'no date'}, receipt {line['receipt'] or '-'}, "
-                    f"{line['plate'] or 'no vehicle'}. Find who took this fuel.",
+                    f"{line['plate'] or 'no vehicle'}{', card ' + line['card'] if line.get('card') else ''}. Find who took this fuel.",
                     f"{station.id}:{line['receipt'] or line['row']}:{line['date']}:{line['litres_ml']}")
     in_range = [m for m in unused.values() if start <= m.occurred_at.astimezone(settings.timezone).date() <= end]
     return {

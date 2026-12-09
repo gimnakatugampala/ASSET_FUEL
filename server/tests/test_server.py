@@ -815,3 +815,78 @@ def test_alert_texts_go_once_to_admins_who_asked(client, setup, admin, monkeypat
     assert fake.sent[0][0] == "+94771234567" and fake.sent[0][1].startswith("Asset Fuel alert:")
     with session() as db:
         assert texts.provider() is None  # switched off until a provider is set
+
+
+# ---------------------------------------------------------------- station logins, fuel cards, tank sensors
+
+def _station_login(client, setup, admin, name="ceypetco-kdw"):
+    r = client.post("/api/v1/admin/users", headers=admin, json={
+        "name": "Kadawatha pump", "role": "station", "username": name, "password": "pump-password-1",
+        "station_id": setup["station"]["id"]})
+    assert r.status_code == 200, r.text
+    return login(client, name, "pump-password-1")
+
+
+def test_station_login_confirms_fills_and_mismatches_alert(client, setup, admin, monkeypatch):
+    pump = _station_login(client, setup, admin)
+    assert client.get("/api/v1/admin/dashboard", headers=pump).status_code == 401  # never the admin app
+    assert client.get("/api/v1/auth/me", headers=pump).json()["role"] == "station"
+    client.patch(f"/api/v1/admin/assets/{setup['lorry']['id']}", headers=admin, json={"fuel_card_no": "7001-2233"})
+    other = client.patch(f"/api/v1/admin/assets/{setup['digger']['id']}", headers=admin, json={"fuel_card_no": "70012233"})
+    assert other.status_code == 400  # one card, one vehicle
+    found = client.get("/api/v1/station/vehicles?q=70012233", headers=pump).json()
+    assert [v["id"] for v in found] == [setup["lorry"]["id"]]
+    # 1) station first, slip later: matched
+    a = client.post("/api/v1/station/fills", headers=pump, json={"card_no": "7001 2233", "litres_ml": 40_000, "reference": "R-100"})
+    assert a.status_code == 200 and a.json()["status"] == "open"
+    sync(client, setup, movements=[outside(setup, 40, "r-100")])
+    fills = {f["reference"]: f for f in client.get("/api/v1/station/home", headers=pump).json()["fills"]}
+    assert fills["R-100"]["status"] == "matched"
+    assert client.post("/api/v1/station/fills", headers=pump, json={"card_no": "70012233", "litres_ml": 5_000,
+                                                                    "reference": "r-100"}).status_code == 400  # receipt used
+    assert client.post("/api/v1/station/fills", headers=pump, json={"card_no": "9999", "litres_ml": 5_000,
+                                                                    "reference": "R-1"}).status_code == 400  # unknown card
+    # 2) slip first with other litres: station's word differs -> high alert
+    sync(client, setup, movements=[outside(setup, 60, "R-101")])
+    b = client.post("/api/v1/station/fills", headers=pump, json={"asset_id": setup["lorry"]["id"], "litres_ml": 45_000, "reference": "R-101"})
+    assert b.json()["status"] == "differs"
+    assert alerts(client, admin, "station_fill_differs")[0]["severity"] == "high"
+    # 3) station fill with no slip: alert after a day
+    client.post("/api/v1/station/fills", headers=pump, json={"asset_id": setup["digger"]["id"], "litres_ml": 80_000, "reference": "R-102"})
+    from datetime import datetime, timezone
+    from assetfuel import alerts as rules
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc) + timedelta(hours=25))
+        db.commit()
+    unrecorded = alerts(client, admin, "station_fill_unrecorded")
+    assert len(unrecorded) == 1 and "PC200" in unrecorded[0]["title"]
+    listed = client.get("/api/v1/admin/station-fills", headers=admin).json()
+    assert sorted(f["status"] for f in listed) == ["differs", "matched", "open"]
+
+
+def test_tank_sensor_drop_and_stock_gap(client, setup, admin):
+    from datetime import datetime, timezone
+    from assetfuel import alerts as rules
+    store_id = setup["store"]["id"]
+    assert client.post("/api/v1/sensor/readings", json={"level_litres": 1}).status_code == 401
+    key = client.post(f"/api/v1/admin/stores/{store_id}/sensor-key", headers=admin).json()["key"]
+    sensor = {"Authorization": f"Bearer {key}"}
+    sync(client, setup, movements=[issue(setup, 100, hours_ago=4)])  # stock 1,000 -> 900
+    r = client.post("/api/v1/sensor/readings", headers=sensor, json={"readings": [
+        {"level_litres": 1000, "occurred_at": at(5)},      # before the slip: matches
+        {"level_litres": 900, "occurred_at": at(3.5)},     # the 100 L slip explains the drop
+        {"level_litres": 700, "occurred_at": at(3)},       # 200 L gone, no slip
+    ]})
+    assert r.json()["saved"] == 3
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc))
+        db.commit()
+    drops = alerts(client, admin, "sensor_drop")
+    assert len(drops) == 1 and drops[0]["severity"] == "high" and "200" in drops[0]["title"]
+    assert alerts(client, admin, "sensor_stock")  # 700 L in the tank, 900 L recorded
+    stores = client.get("/api/v1/admin/stores", headers=admin).json()
+    assert stores[0]["has_sensor"] and stores[0]["last_sensor"]["level_ml"] == 700_000
+    detail = client.get(f"/api/v1/admin/stores/{store_id}/sensor", headers=admin).json()
+    assert detail["readings"][0]["recorded_ml"] == 900_000
+    client.post(f"/api/v1/admin/stores/{store_id}/sensor-key", headers=admin)  # new key: the old one stops
+    assert client.post("/api/v1/sensor/readings", headers=sensor, json={"level_litres": 1}).status_code == 401
