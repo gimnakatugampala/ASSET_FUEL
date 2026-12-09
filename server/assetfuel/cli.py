@@ -174,7 +174,6 @@ def seed_demo(_args) -> int:
     print("Demo data ready.\n")
     print(f"Admin app:     user {result['admin'][0]}  password {result['admin'][1]}")
     print(f"Office:        user {result['office'][0]}  password {result['office'][1]}")
-    print(f"Station login: user {result['station'][0]}  password {result['station'][1]}")
     print("Storekeeper PINs (tablet):")
     for name, pin, store in result["keepers"]:
         print(f"  {name:16} {pin}  ({store})")

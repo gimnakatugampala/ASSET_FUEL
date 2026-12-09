@@ -6,7 +6,7 @@ Newest first. Branch: `claude/project-thread-kg8j22`.
 - Evidence history: photos added later, photo requests from the admin, evidence review. Work site on Give fuel. Reports by type, ownership, rental supplier and work site, with km/L and L/h where readings support it. Station statement upload and check.
 - Business Central: open purchase orders on the tablet's Add fuel, and draft GIN/GRN journal lines. Both are built and tested against a fake BC, and both stay off until the BC pages are published and IT agrees (see server/README.md).
 - SMS/WhatsApp alert texts through a provider slot (webhook or Twilio), off until a provider is set.
-- Filling station logins with a one-page fill form, fuel card numbers on vehicles, tank level sensor readings with drop and gap alerts.
+- Fuel card numbers on vehicles, tank level sensor readings with drop and gap alerts. (Filling station logins were built, then removed: the stations are not the company's.)
 - Tablet build on the PC passed with all of this (18 unit tests, APK about 54 MB); 56 server tests pass. Admin app changes are in ASSET_FUEL_WEB_ADMIN.
 
 ## 2026-12-09

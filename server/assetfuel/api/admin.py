@@ -23,7 +23,7 @@ from ..deps import admin_user, current_user
 from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
                       next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, setting_float, store_stock_ml, touch)
 from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, Evidence, EvidenceRequest, AuditLog, BcDraft, BcEntry, CorrectionRequest, Device, EnrollCode, ExpectedDelivery, JobState, Location,
-                      MeterReading, Movement, Photo, SensorReading, Setting, Signature, Station, StationFill, StockCount, Store, User)
+                      MeterReading, Movement, Photo, SensorReading, Setting, Signature, Station, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -651,16 +651,6 @@ def create_store(body: StoreIn, user: User = Depends(admin_user), db: Session = 
     return serialize.store(s, store_stock_ml(db, s.id))
 
 
-@router.get("/station-fills")
-def station_fills(days: int = Query(default=7, ge=1, le=62), user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Fills that station logins confirmed, with whether a storekeeper slip matches each one."""
-    from .station import fill_row
-    since = datetime.now(timezone.utc) - timedelta(days=days)
-    rows = db.scalars(select(StationFill).where(StationFill.occurred_at >= since).order_by(StationFill.occurred_at.desc()).limit(500)).all()
-    names = {st.id: st.name for st in db.scalars(select(Station))}
-    return [{**fill_row(f), "station_name": names.get(f.station_id)} for f in rows]
-
-
 @router.post("/stores/{store_id}/sensor-key")
 def new_sensor_key(store_id: str, user: User = Depends(admin_user), db: Session = Depends(get_db)):
     """A new key for this tank's level sensor. Shown once; an older key stops working."""
@@ -933,13 +923,12 @@ PHONE = r"^(\+?[0-9 ]{7,20})?$"
 
 class UserIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    role: str = Field(pattern="^(admin|office|storekeeper|station)$")
+    role: str = Field(pattern="^(admin|office|storekeeper)$")
     username: str | None = Field(default=None, max_length=80)
     email: str | None = Field(default=None, max_length=200)
     password: str | None = Field(default=None, max_length=200)
     pin: str | None = Field(default=None, max_length=6)
     store_id: str | None = None
-    station_id: str | None = None
     notify_email: bool = True
     phone: str | None = Field(default=None, max_length=30, pattern=PHONE)
     notify_text: bool = False
@@ -951,7 +940,6 @@ class UserPatch(BaseModel):
     password: str | None = Field(default=None, max_length=200)
     pin: str | None = Field(default=None, max_length=6)
     store_id: str | None = None
-    station_id: str | None = None
     active: bool | None = None
     notify_email: bool | None = None
     phone: str | None = Field(default=None, max_length=30, pattern=PHONE)
@@ -985,14 +973,9 @@ def create_user(body: UserIn, user: User = Depends(admin_user), db: Session = De
             _get(db, Store, body.store_id, "Store")
         u.store_id = body.store_id
     else:
-        if body.role == "station":
-            if not body.station_id:
-                raise HTTPException(400, "Choose the filling station this login is for")
-            _get(db, Station, body.station_id, "Station")
-            u.station_id, u.notify_email = body.station_id, False
         username = (body.username or "").strip().lower()
         if not username or not body.password:
-            raise HTTPException(400, "Admin, office and station accounts need a user name and a password")
+            raise HTTPException(400, "Admin and office accounts need a user name and a password")
         if db.scalar(select(User.id).where(User.username == username)):
             raise HTTPException(400, f"User name {username} is taken")
         u.username = username
@@ -1015,9 +998,6 @@ def update_user(user_id: str, body: UserPatch, user: User = Depends(admin_user),
             setattr(u, name, changes[name])
     if "phone" in changes:
         u.phone = (body.phone or "").replace(" ", "") or None
-    if "station_id" in changes and u.role == "station":
-        _get(db, Station, body.station_id or "", "Station")
-        u.station_id = body.station_id
     if "store_id" in changes and u.role == "storekeeper":
         if body.store_id:
             _get(db, Store, body.store_id, "Store")

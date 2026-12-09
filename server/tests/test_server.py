@@ -819,49 +819,18 @@ def test_alert_texts_go_once_to_admins_who_asked(client, setup, admin, monkeypat
 
 # ---------------------------------------------------------------- station logins, fuel cards, tank sensors
 
-def _station_login(client, setup, admin, name="ceypetco-kdw"):
-    r = client.post("/api/v1/admin/users", headers=admin, json={
-        "name": "Kadawatha pump", "role": "station", "username": name, "password": "pump-password-1",
-        "station_id": setup["station"]["id"]})
-    assert r.status_code == 200, r.text
-    return login(client, name, "pump-password-1")
-
-
-def test_station_login_confirms_fills_and_mismatches_alert(client, setup, admin, monkeypatch):
-    pump = _station_login(client, setup, admin)
-    assert client.get("/api/v1/admin/dashboard", headers=pump).status_code == 401  # never the admin app
-    assert client.get("/api/v1/auth/me", headers=pump).json()["role"] == "station"
+def test_fuel_card_names_the_vehicle_on_a_station_statement(client, setup, admin):
     client.patch(f"/api/v1/admin/assets/{setup['lorry']['id']}", headers=admin, json={"fuel_card_no": "7001-2233"})
     other = client.patch(f"/api/v1/admin/assets/{setup['digger']['id']}", headers=admin, json={"fuel_card_no": "70012233"})
     assert other.status_code == 400  # one card, one vehicle
-    found = client.get("/api/v1/station/vehicles?q=70012233", headers=pump).json()
-    assert [v["id"] for v in found] == [setup["lorry"]["id"]]
-    # 1) station first, slip later: matched
-    a = client.post("/api/v1/station/fills", headers=pump, json={"card_no": "7001 2233", "litres_ml": 40_000, "reference": "R-100"})
-    assert a.status_code == 200 and a.json()["status"] == "open"
-    sync(client, setup, movements=[outside(setup, 40, "r-100")])
-    fills = {f["reference"]: f for f in client.get("/api/v1/station/home", headers=pump).json()["fills"]}
-    assert fills["R-100"]["status"] == "matched"
-    assert client.post("/api/v1/station/fills", headers=pump, json={"card_no": "70012233", "litres_ml": 5_000,
-                                                                    "reference": "r-100"}).status_code == 400  # receipt used
-    assert client.post("/api/v1/station/fills", headers=pump, json={"card_no": "9999", "litres_ml": 5_000,
-                                                                    "reference": "R-1"}).status_code == 400  # unknown card
-    # 2) slip first with other litres: station's word differs -> high alert
-    sync(client, setup, movements=[outside(setup, 60, "R-101")])
-    b = client.post("/api/v1/station/fills", headers=pump, json={"asset_id": setup["lorry"]["id"], "litres_ml": 45_000, "reference": "R-101"})
-    assert b.json()["status"] == "differs"
-    assert alerts(client, admin, "station_fill_differs")[0]["severity"] == "high"
-    # 3) station fill with no slip: alert after a day
-    client.post("/api/v1/station/fills", headers=pump, json={"asset_id": setup["digger"]["id"], "litres_ml": 80_000, "reference": "R-102"})
-    from datetime import datetime, timezone
-    from assetfuel import alerts as rules
-    with session() as db:
-        rules.run_periodic(db, datetime.now(timezone.utc) + timedelta(hours=25))
-        db.commit()
-    unrecorded = alerts(client, admin, "station_fill_unrecorded")
-    assert len(unrecorded) == 1 and "PC200" in unrecorded[0]["title"]
-    listed = client.get("/api/v1/admin/station-fills", headers=admin).json()
-    assert sorted(f["status"] for f in listed) == ["differs", "matched", "open"]
+    assert [a["plate"] for a in client.get("/api/v1/admin/assets?q=70012233", headers=admin).json()] == ["LN-3374"]
+    day = (date.today() - timedelta(days=1)).strftime("%d/%m/%Y")
+    csv_text = "Date,Bill No,Card No,Qty (L)\n" + f"{day},77001,7001 2233,40\n"
+    start = (date.today() - timedelta(days=2)).isoformat()
+    r = client.post(f"/api/v1/admin/stations/{setup['station']['id']}/statement?start={start}&end={date.today().isoformat()}",
+                    headers=admin, files={"file": ("statement.csv", csv_text.encode(), "text/csv")})
+    assert r.json()["not_recorded"][0]["plate"] == "LN-3374"  # billed on the lorry's card, no slip in the app
+    assert "LN-3374" in _alerts(client, admin, "statement_unrecorded")[0]["detail"]
 
 
 def test_tank_sensor_drop_and_stock_gap(client, setup, admin):

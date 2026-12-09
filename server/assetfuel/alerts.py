@@ -100,8 +100,6 @@ def check_movement(db: Session, m: Movement) -> None:
     asset = m.asset
     when = _local(m.occurred_at)
     stamp = when.strftime("%d %b %H:%M")
-    if m.kind == "outside":
-        match_outside_slip(db, m)
 
     if m.kind in ("issue", "outside") and asset is not None:
         if not asset.active:
@@ -339,7 +337,6 @@ def run_periodic(db: Session, now: datetime | None = None) -> None:
     _check_typed_ratio(db, now)
     _check_transit(db, now)
     _check_counts_overdue(db, now)
-    _check_station_fills(db, now)
     check_sensor_readings(db, now)
 
 
@@ -414,72 +411,6 @@ def _check_typed_ratio(db: Session, now: datetime) -> None:
 
 def open_alert_filter():
     return and_(Alert.status == "open", or_(Alert.severity == "high", Alert.severity == "medium", Alert.severity == "low"))
-
-
-# ---------------------------------------------------------------- filling station logins
-
-def _same_fill(fill, m: Movement) -> bool:
-    return abs(fill.litres_ml - m.litres_ml) <= 500 and (fill.asset_id is None or fill.asset_id == m.asset_id)
-
-
-def _link_fill(db: Session, fill, m: Movement) -> None:
-    fill.movement_id = m.id
-    if _same_fill(fill, m):
-        fill.status = "matched"
-        for a in db.scalars(select(Alert).where(Alert.status == "open", Alert.dedupe_key == f"station_fill_unrecorded:{fill.id}")):
-            resolve(db, a, None, f"Slip {m.slip_no} recorded")
-        return
-    fill.status = "differs"
-    station_plate = fill.asset.plate if fill.asset else "a vehicle"
-    slip_plate = m.asset.plate if m.asset else "?"
-    raise_alert(db, "station_fill_differs", "high", f"Station receipt {fill.reference}: station and slip disagree",
-                f"{fill.station.name} says {litres(fill.litres_ml)} L for {station_plate}. "
-                f"Slip {m.slip_no} says {litres(m.litres_ml)} L for {slip_plate}.",
-                fill.id, movement_id=m.id, asset_id=m.asset_id)
-
-
-def match_station_fill(db: Session, fill) -> None:
-    """A fill the station confirmed: find the storekeeper's outside-fuel slip for it."""
-    from .models import StationFill
-    taken = select(StationFill.movement_id).where(StationFill.movement_id.is_not(None))
-    q = select(Movement).where(Movement.kind == "outside", Movement.station_id == fill.station_id, ~Movement.id.in_(taken))
-    m = None
-    if fill.reference:
-        m = db.scalar(q.where(func.upper(Movement.reference) == fill.reference.upper()))
-    if m is None and fill.asset_id:
-        day = _local(fill.occurred_at).date()
-        for c in db.scalars(q.where(Movement.asset_id == fill.asset_id)):
-            if _local(c.occurred_at).date() == day and abs(c.litres_ml - fill.litres_ml) <= 500:
-                m = c
-                break
-    if m is not None:
-        _link_fill(db, fill, m)
-
-
-def match_outside_slip(db: Session, m: Movement) -> None:
-    """A new outside-fuel slip: link it to a fill the station already confirmed."""
-    from .models import StationFill
-    if m.kind != "outside" or not m.station_id:
-        return
-    q = select(StationFill).where(StationFill.station_id == m.station_id, StationFill.movement_id.is_(None))
-    fill = db.scalar(q.where(func.upper(StationFill.reference) == m.reference.upper())) if m.reference else None
-    if fill is None and m.asset_id:
-        day = _local(m.occurred_at).date()
-        fill = next((f for f in db.scalars(q.where(StationFill.asset_id == m.asset_id))
-                     if _local(f.occurred_at).date() == day and abs(f.litres_ml - m.litres_ml) <= 500), None)
-    if fill is not None:
-        _link_fill(db, fill, m)
-
-
-def _check_station_fills(db: Session, now: datetime) -> None:
-    from .models import StationFill
-    cutoff = now - timedelta(hours=setting_float(db, "station_fill_hours"))
-    for fill in db.scalars(select(StationFill).where(StationFill.status == "open", StationFill.occurred_at < cutoff)):
-        plate = fill.asset.plate if fill.asset else f"card {fill.card_no}"
-        raise_alert(db, "station_fill_unrecorded", "medium", f"{fill.station.name}: fill for {plate} has no slip",
-                    f"The station confirmed {litres(fill.litres_ml)} L on {_local(fill.occurred_at).strftime('%d %b %H:%M')}"
-                    f"{f' (receipt {fill.reference})' if fill.reference else ''}, but no outside-fuel slip was recorded.",
-                    fill.id, asset_id=fill.asset_id)
 
 
 # ---------------------------------------------------------------- tank level sensors

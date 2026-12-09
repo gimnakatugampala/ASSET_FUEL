@@ -86,17 +86,11 @@ Publish page **518** (Purchase Lines) as **AF_PurchaseLines** and set `BC_PURCHA
 4. At each BC read, every new slip is added once as an unposted line: Document No. = slip number, quantity, location, posting date, description. The office opens the batch, checks the lines and posts them. Posting puts the slip number in the ledger, so the slip turns **Posted** on its own.
 
 
-## Filling station logins
+## Outside filling stations and fuel cards
 
-An admin adds a person with the role **Filling station** and picks the station. The attendant opens the admin web app on any phone and signs in; they see one page only: find a company vehicle by plate or fuel card, type the litres and the receipt number, save. They cannot see anything else.
+Filling stations are not the company's and have no login. When a driver fills a vehicle or machine, or buys fuel into barrels, at a station, the storekeeper photographs the station receipt on the tablet (Outside fuel, or Buy fuel into barrels); the tablet reads it and the photo is kept. Each month the admin can upload the station's statement (Setup › Outside stations) to check every billed line against those receipts.
 
-Each confirmed fill is matched with the storekeeper's outside-fuel slip (same station and receipt number, or same vehicle, day and litres within 0.5 L):
-
-- **Matched**: nothing to do.
-- **Differs** (same receipt, other litres or vehicle): a **high** alert.
-- **No slip** after `station_fill_hours` (24): a medium alert.
-
-Vehicles can carry a **fuel card number** (Setup → Vehicles). A station login can find a vehicle by its card, and an unknown card is refused. Station statements with a card column name the vehicle by its card.
+Vehicles can carry a **fuel card number** (Setup › Vehicles). A statement with a card column then names the vehicle by its card.
 
 ## Tank level sensors
 
@@ -145,5 +139,5 @@ set ASSET_FUEL_ADMIN_DIR=C:\path\to\ASSET_FUEL_WEB_ADMIN\dist
 uvicorn assetfuel.main:create_app --factory --host 0.0.0.0 --port 8000
 ```
 
-- Admin app and station login: open `http://<PC address>:8000` on a phone or the PC.
+- Admin app: open `http://<PC address>:8000` on a phone or the PC.
 - Tablet: a **debug** APK accepts `http://<PC address>:8000` (the Android emulator uses `http://10.0.2.2:8000`). Type the setup code, then sign in with a storekeeper PIN.

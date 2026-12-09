@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import serialize
 from ..db import get_db
-from ..deps import any_user
+from ..deps import current_user
 from ..ledger import audit
 from ..models import User
 from ..security import hash_secret, issue_admin_token, validate_password, verify_secret
@@ -36,9 +36,9 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
     name = body.username.strip().lower()
     # Sign in with the user name or the work email.
     user = db.scalar(select(User).where(or_(User.username == name, func.lower(User.email) == name),
-                                        User.role.in_(("admin", "office", "station"))).limit(1))
+                                        User.role.in_(("admin", "office"))).limit(1))
     ok = verify_secret(body.password, user.password_hash if user else _DUMMY)
-    if not user or not ok or not user.active or user.role not in ("admin", "office", "station"):
+    if not user or not ok or not user.active or user.role not in ("admin", "office"):
         raise HTTPException(401, "Wrong user name or password")
     user.last_seen_at = datetime.now(timezone.utc)
     audit(db, user.id, "auth.login", user.username or "")
@@ -47,12 +47,12 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
 
 
 @router.get("/me")
-def me(user: User = Depends(any_user)):
+def me(user: User = Depends(current_user)):
     return serialize.user(user)
 
 
 @router.post("/password")
-def change_password(body: PasswordIn, user: User = Depends(any_user), db: Session = Depends(get_db)):
+def change_password(body: PasswordIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not verify_secret(body.current, user.password_hash):
         raise HTTPException(400, "The current password is wrong")
     try:

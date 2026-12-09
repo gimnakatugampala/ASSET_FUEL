@@ -71,7 +71,7 @@ private fun StationList(stations: List<Station>, selected: String?, onPick: (Str
 fun OutsideChoiceScreen(nav: Nav) {
     Screen("Outside station fuel", onBack = { nav.back() }, onHome = { nav.home() }) {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            ChoiceTile("truck", "For a vehicle", "Fuel put straight into a vehicle or machine at the station",
+            ChoiceTile("truck", "Vehicle or machine", "Fuel put straight into a vehicle or machine at the station",
                 AF.Green, Color.White, Modifier.weight(1f)) { nav.go(Route.Choose(Job.Outside)) }
             ChoiceTile("stock", "For barrels", "Fuel bought into barrels for company stock", AF.Peach, AF.PeachInk,
                 Modifier.weight(1f)) { nav.go(Route.Purchase) }
@@ -124,7 +124,7 @@ fun OutsideScreen(tablet: Tablet, nav: Nav, actions: Actions, asset: Asset, meth
         stationOnReceipt(stations, r.text)?.let { stationId = it.id }
     }
 
-    Screen("Outside station fuel", onBack = { nav.back() }, onHome = { nav.home() }, context = "For a vehicle") {
+    Screen("Outside station fuel", onBack = { nav.back() }, onHome = { nav.home() }, context = if (asset.isMachine) "For a machine" else "For a vehicle") {
         TwoColumns(leftWeight = 1.3f, rightWeight = 1f, left = {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AssetRow(asset, sub = "Tap to change", onClick = { nav.back() })
