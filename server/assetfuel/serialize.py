@@ -23,7 +23,7 @@ def station(s: Station) -> dict:
 def store(s: Store, stock_ml: int | None = None) -> dict:
     data = {"id": s.id, "code": s.code, "name": s.name, "location_code": s.location_code,
             "location_name": s.location.name if s.location else "", "bc_location_code": s.bc_location_code,
-            "fuel": s.fuel, "capacity_ml": s.capacity_ml, "active": s.active}
+            "fuel": s.fuel, "capacity_ml": s.capacity_ml, "active": s.active, "has_meter": s.has_meter}
     if stock_ml is not None:
         data["stock_ml"] = stock_ml
     return data
@@ -93,3 +93,8 @@ def bc_entry(e: BcEntry) -> dict:
             "document_no": e.document_no, "external_document_no": e.external_document_no,
             "description": e.description, "location_code": e.location_code, "quantity_ml": e.quantity_ml,
             "movement_id": e.movement_id, "match": e.match}
+
+
+def meter(r) -> dict:
+    return {"id": r.id, "store_id": r.store_id, "store_code": r.store.code if r.store else None, "reading_ml": r.reading_ml,
+            "note": r.note, "recorded_by": r.recorded_by, "occurred_at": dt_to_ms(r.occurred_at)}

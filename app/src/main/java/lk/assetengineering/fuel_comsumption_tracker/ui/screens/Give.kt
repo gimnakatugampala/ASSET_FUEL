@@ -60,6 +60,9 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AF
 
 private fun jobName(job: Job) = if (job == Job.Give) "Give fuel" else "Outside station fuel"
 
+/** "Give fuel · from KDW-FUEL2" where the location has several tanks. */
+private fun giveContext(tablet: Tablet) = tankContext(tablet).let { if (it.isEmpty()) "Give fuel" else "Give fuel · from $it" }
+
 /** After choosing the asset: Give goes to litres, Outside goes to the station receipt. */
 private fun next(nav: Nav, job: Job, asset: Asset, method: String) {
     if (job == Job.Give) nav.go(Route.Litres(Target.ToAsset(asset), method)) else nav.go(Route.Outside(asset, method))
@@ -68,6 +71,10 @@ private fun next(nav: Nav, job: Job, asset: Asset, method: String) {
 /** Check a scanned label. Returns a problem to show, or null after moving on. */
 private fun scanned(tablet: Tablet, nav: Nav, job: Job, contents: String?): String? {
     val code = Fuel.qrCode(contents) ?: return null // scanner closed with Back
+    tablet.tankFromQr(code)?.let { t ->
+        tablet.chooseTank(t.id)
+        return "Tank ${t.code} chosen. Now scan the vehicle or machine."
+    }
     val asset = tablet.db.assetByCode(code)
         ?: return "This QR label ($code) is not in the register. Choose from the list, and tell your supervisor."
     if (!asset.active) return "${asset.plate} is switched off and cannot receive fuel. Ask your supervisor."
@@ -93,7 +100,7 @@ fun ChooseScreen(tablet: Tablet, nav: Nav, actions: Actions, job: Job) {
     val method = if (search.isNotEmpty()) "digits" else "list"
 
     Screen(if (job == Job.Give) "Give fuel to…" else "Which vehicle or machine?", onBack = { nav.back() }, onHome = { nav.home() },
-        context = jobName(job)) {
+        context = if (job == Job.Give) giveContext(tablet) else jobName(job)) {
         TwoColumns(leftWeight = 0.8f, rightWeight = 1.6f, left = {
             Column(
                 Modifier.fillMaxWidth().weight(1f).clip(Rounded).background(AF.Green)
@@ -105,7 +112,8 @@ fun ChooseScreen(tablet: Tablet, nav: Nav, actions: Actions, job: Job) {
                 Text("Scan QR label", fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Text("Vehicles and machines", fontSize = 17.sp, color = Color.White.copy(alpha = 0.85f))
             }
-            if (problem.isNotEmpty()) Banner(problem, Tone.Bad)
+            if (problem.isNotEmpty()) Banner(problem, if (problem.startsWith("Tank ")) Tone.Ok else Tone.Bad)
+            if (job == Job.Give) TankPicker(tablet, actions, "From tank")
             Hint("No label, or it does not scan? Choose from the list.")
             PlainButton("Cancel") { nav.home() }
         }, right = {
@@ -183,7 +191,7 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
     val asset = (target as? Target.ToAsset)?.asset
     val limit = asset?.let { tablet.issueLimitMl(it) }
 
-    Screen("How many litres?", onBack = { nav.back() }, onHome = { nav.home() }, context = "Give fuel") {
+    Screen("How many litres?", onBack = { nav.back() }, onHome = { nav.home() }, context = giveContext(tablet)) {
         TwoColumns(leftWeight = 1.4f, rightWeight = 1f, left = {
             when (target) {
                 is Target.ToAsset -> AssetRow(target.asset, sub = "Tap to change the vehicle or machine", onClick = { nav.back() })
@@ -211,6 +219,7 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
 fun ConfirmScreen(tablet: Tablet, nav: Nav, r: Route.Confirm, sync: () -> Unit) {
     val after = tablet.stockMl() - r.litresMl
     val details = listOfNotNull(
+        tankContext(tablet).takeIf { it.isNotEmpty() }?.let { "From tank $it" },
         if (r.reading.isNotBlank()) "Reading ${r.reading}" else null,
         if (r.note.isNotBlank()) r.note else null,
         "Stock after: ${Fuel.litresWithUnit(after)}",
@@ -229,7 +238,7 @@ fun ConfirmScreen(tablet: Tablet, nav: Nav, r: Route.Confirm, sync: () -> Unit) 
 fun SavedScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) {
     val v = tablet.version
     val m = remember(v, movementId) { tablet.db.movement(movementId) } ?: return
-    val store = tablet.store ?: return
+    val store = tablet.tankOf(m) ?: return
     var printedOnce by rememberSaveable(movementId) { mutableStateOf(false) }
     var printing by remember { mutableStateOf(false) }
     var printError by remember { mutableStateOf<String?>(null) }
@@ -253,7 +262,10 @@ fun SavedScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) 
             Hint("Slip ${m.slipNo}")
             if (m.kind == "outside") Hint("Added to the ${if (m.assetKind == "machine") "machine" else "vehicle"} history. Store stock is unchanged.")
             else if (m.kind == "purchase") Hint("Company stock purchase. Stock goes up when the store receives it with Add fuel.")
-            else Card(Modifier.fillMaxWidth()) { Text("Stock now ${Fuel.litresWithUnit(tablet.stockMl())}", fontSize = 22.sp, fontWeight = FontWeight.Medium) }
+            else Card(Modifier.fillMaxWidth()) {
+                Text("Stock now${if (tablet.manyTanks) " in ${store.code}" else ""} ${Fuel.litresWithUnit(tablet.stockMl(store))}",
+                    fontSize = 22.sp, fontWeight = FontWeight.Medium)
+            }
             if (m.kind == "outside" && m.authorisedMl != null && m.litresMl < m.authorisedMl)
                 Banner("${Fuel.litresWithUnit(m.authorisedMl - m.litresMl)} below the authorised litres. The admin will see it.", Tone.Warn)
             Banner(if (m.pending == 0) "Uploaded to the office" else "Saved on this tablet. It uploads when the internet is there.",

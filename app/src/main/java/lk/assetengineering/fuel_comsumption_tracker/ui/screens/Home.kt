@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
 import lk.assetengineering.fuel_comsumption_tracker.data.Tablet
+import lk.assetengineering.fuel_comsumption_tracker.ui.Actions
 import lk.assetengineering.fuel_comsumption_tracker.ui.AfIcon
 import lk.assetengineering.fuel_comsumption_tracker.ui.Banner
 import lk.assetengineering.fuel_comsumption_tracker.ui.Card
@@ -39,13 +40,14 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.Tone
 import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AF
 
 @Composable
-fun HomeScreen(tablet: Tablet, nav: Nav) {
+fun HomeScreen(tablet: Tablet, nav: Nav, actions: Actions) {
     @Suppress("UNUSED_VARIABLE") val v = tablet.version // read again after every change
     val store = tablet.store ?: return
-    val stock = tablet.stockMl()
+    val tank = tablet.tank ?: store
+    val stock = tablet.stockMl(tank)
     val sync = tablet.sync
 
-    Screen("Asset Fuel", context = "${store.locationName.ifEmpty { store.locationCode }} · ${store.code} · ${tablet.keeper?.name ?: ""}", right = {
+    Screen("Asset Fuel", context = "${store.locationName.ifEmpty { store.locationCode }} · ${tank.code} · ${tablet.keeper?.name ?: ""}", right = {
         Box(Modifier.size(48.dp).clip(Rounded).clickable { nav.go(Route.Settings) }, contentAlignment = Alignment.Center) {
             AfIcon("settings", Color.White)
         }
@@ -59,8 +61,9 @@ fun HomeScreen(tablet: Tablet, nav: Nav) {
             BigTile("add", "Add fuel", "A bowser or barrels arrived at this store", AF.Peach, AF.PeachInk,
                 Modifier.weight(1f)) { nav.go(Route.Receive) }
         }, right = {
+            TankPicker(tablet, actions, "Giving and adding fuel from tank")
             Card(Modifier.fillMaxWidth()) {
-                Text("Recorded stock", fontSize = 16.sp, color = AF.Muted)
+                Text(if (tablet.manyTanks) "Recorded stock · ${tank.code}" else "Recorded stock", fontSize = 16.sp, color = AF.Muted)
                 Text(Fuel.litresWithUnit(stock), fontSize = 52.sp, fontWeight = FontWeight.SemiBold,
                     color = if (stock < 0) AF.RedInk else AF.Green)
                 Text(
@@ -72,7 +75,8 @@ fun HomeScreen(tablet: Tablet, nav: Nav) {
                     }, fontSize = 15.sp, color = AF.Muted,
                 )
             }
-            val transit = remember(tablet.version) { tablet.store?.let { tablet.db.inTransit(it.id) } ?: emptyList() }
+            MeterDue(tablet) { nav.go(Route.Meter(it.id)) }
+            val transit = remember(tablet.version) { tablet.tanks.flatMap { tablet.db.inTransit(it.id) } }
             if (transit.isNotEmpty()) Card(Modifier.fillMaxWidth(), color = AF.Mint, onClick = { nav.go(Route.Receive) }) {
                 Text("In transit · ${Fuel.litresWithUnit(transit.sumOf { it.litresMl })}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
                 Text("${transit.size} purchase${if (transit.size == 1) "" else "s"} not in stock yet. Tap when it arrives.", fontSize = 15.sp, color = AF.Ink)
@@ -81,6 +85,10 @@ fun HomeScreen(tablet: Tablet, nav: Nav) {
             else if (sync.lastError.isNotEmpty() && sync.waiting > 0) Banner("Offline. Keep working: slips upload when the internet is back.", Tone.Warn)
             ListRow("station", "Outside station fuel", "For a vehicle, or fuel bought into barrels", onClick = { nav.go(Route.OutsideChoice) })
             ListRow("stock", "Check stock", "Measure the tank or barrels", onClick = { nav.go(Route.Count) })
+            tablet.meterTanks().let { meters ->
+                if (meters.isNotEmpty()) ListRow("stock", "Pump meter reading", meters.joinToString(" · ") { it.code },
+                    onClick = { nav.go(Route.Meter((meters.firstOrNull { it.id == tank.id } ?: meters.first()).id)) })
+            }
             ListRow("receipt", "Past slips", "Reprint, or ask the admin to fix one", onClick = { nav.go(Route.Slips) })
         })
     }

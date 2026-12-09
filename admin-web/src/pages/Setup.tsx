@@ -12,6 +12,7 @@ export default function Setup() {
       <Row icon="machine" to="/setup/assets?kind=machine" title="Machines" sub="Add, switch off, QR labels" />
       {admin && <Row icon="upload" to="/setup/import" title="Import from Excel" sub="Load many vehicles and machines at once" />}
       {admin && <Row icon="qr" to="/setup/labels" title="Print QR labels" sub="A4 sheet, 12 labels" />}
+      <Row icon="warn" to="/setup/health" title="Register health" sub="Counts overdue, missing labels, quiet tablets and storekeepers" />
       <p className="section">Places and people</p>
       <Row icon="store" to="/setup/stores" title="Stores and tablets" sub="Stock, opening balance, tablet setup codes" />
       <Row icon="user" to="/setup/people" title="People" sub="Storekeepers and PINs, admin and office accounts" />

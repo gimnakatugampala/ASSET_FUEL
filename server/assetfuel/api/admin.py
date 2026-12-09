@@ -15,14 +15,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import alerts, bc, excel, labels, serialize
+from .. import alerts, bc, excel, health, labels, serialize
 from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
 from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
                       next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
 from ..models import (Alert, Asset, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
-                      Movement, Photo, Setting, Signature, Station, StockCount, Store, User)
+                      MeterReading, Movement, Photo, Setting, Signature, Station, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -419,6 +419,10 @@ def create_location(body: LocationIn, user: User = Depends(admin_user), db: Sess
 @router.patch("/locations/{code}")
 def update_location(code: str, body: LocationPatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
     l = _get(db, Location, code.upper(), "Location")
+    if body.active is False and l.active:
+        blockers = health.location_blockers(db, l.code)
+        if blockers:
+            raise HTTPException(409, "This location cannot be switched off yet. " + " ".join(blockers))
     for name, value in body.model_dump(exclude_unset=True).items():
         setattr(l, name, value)
     touch(db, l)
@@ -471,6 +475,7 @@ class StoreIn(BaseModel):
     capacity_litres: float | None = Field(default=None, ge=0, le=500000)
     opening_litres: float = Field(default=0, ge=0, le=500000)
     opening_date: date | None = None  # stock as at the start of this day; default now
+    has_meter: bool = False  # the tank's pump has a litre meter the storekeeper reads
 
 
 class StorePatch(BaseModel):
@@ -478,14 +483,21 @@ class StorePatch(BaseModel):
     bc_location_code: str | None = Field(default=None, max_length=20)
     capacity_litres: float | None = Field(default=None, ge=0, le=500000)
     active: bool | None = None
+    has_meter: bool | None = None
 
 
 @router.get("/stores")
 def list_stores(user: User = Depends(current_user), db: Session = Depends(get_db)):
     out = []
+    today = _local_day_start(datetime.now(settings.timezone).date())
     for s in db.scalars(select(Store).order_by(Store.code)):
         devices = db.scalars(select(Device).where(Device.store_id == s.id).order_by(Device.letter)).all()
-        out.append({**serialize.store(s, store_stock_ml(db, s.id)),
+        issued = -(db.scalar(select(func.coalesce(func.sum(Movement.store_delta_ml), 0)).where(
+            Movement.store_id == s.id, Movement.kind == "issue", Movement.occurred_at >= today)) or 0)
+        last = db.scalars(select(MeterReading).where(MeterReading.store_id == s.id)
+                          .order_by(MeterReading.occurred_at.desc()).limit(1)).first()
+        out.append({**serialize.store(s, store_stock_ml(db, s.id)), "issued_today_ml": issued,
+                    "last_meter": serialize.meter(last) if last else None,
                     "devices": [{"id": d.id, "name": d.name, "letter": d.letter, "active": d.active,
                                  "last_seen_at": serialize.dt_to_ms(d.last_seen_at) if d.last_seen_at else None}
                                 for d in devices]})
@@ -500,7 +512,7 @@ def create_store(body: StoreIn, user: User = Depends(admin_user), db: Session = 
     _get(db, Location, body.location_code.upper(), "Location")
     s = Store(code=code, name=body.name.strip(), location_code=body.location_code.upper(),
               bc_location_code=(body.bc_location_code or code).upper(), fuel=body.fuel,
-              capacity_ml=_ml(body.capacity_litres))
+              capacity_ml=_ml(body.capacity_litres), has_meter=body.has_meter)
     db.add(s)
     touch(db, s)
     db.flush()
@@ -520,7 +532,11 @@ def create_store(body: StoreIn, user: User = Depends(admin_user), db: Session = 
 def update_store(store_id: str, body: StorePatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
     s = _get(db, Store, store_id, "Store")
     changes = body.model_dump(exclude_unset=True)
-    for name in ("name", "active"):
+    if changes.get("active") is False and s.active:
+        blockers = health.store_blockers(db, s)
+        if blockers:
+            raise HTTPException(409, "This store cannot be closed yet. " + " ".join(blockers))
+    for name in ("name", "active", "has_meter"):
         if name in changes:
             setattr(s, name, changes[name])
     if "bc_location_code" in changes:
@@ -531,6 +547,61 @@ def update_store(store_id: str, body: StorePatch, user: User = Depends(admin_use
     audit(db, user.id, "store.updated", s.code, ", ".join(changes))
     db.commit()
     return serialize.store(s, store_stock_ml(db, s.id))
+
+
+@router.get("/stores/{store_id}/close-check")
+def store_close_check(store_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """What must be cleared before this store can be closed. Empty means it can be closed now."""
+    return {"blockers": health.store_blockers(db, _get(db, Store, store_id, "Store"))}
+
+
+@router.get("/health")
+def register_health(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Gaps in the register and in counting, before they turn into alerts."""
+    return {"items": health.register_health(db)}
+
+
+class TankLabelsIn(BaseModel):
+    store_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/stores/labels.pdf")
+def tank_labels(body: TankLabelsIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """QR labels to stick on each tank or pump, so the storekeeper scans which tank the fuel came from."""
+    rows = db.scalars(select(Store).where(Store.id.in_(body.store_ids)).order_by(Store.code)).all()
+    if not rows:
+        raise HTTPException(400, "Choose at least one tank")
+    audit(db, user.id, "store.labels_printed", ", ".join(s.code for s in rows))
+    db.commit()
+    return Response(labels.tank_sheet(list(rows)), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="asset-fuel-tank-labels-{excel.stamp()}.pdf"'})
+
+
+@router.get("/stores/{store_id}/meters")
+def store_meters(store_id: str, days: int = Query(default=30, ge=1, le=366), user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    """Pump meter readings of one tank, newest first, each with the litres pumped and issued on slips since the one before."""
+    s = _get(db, Store, store_id, "Store")
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.scalars(select(MeterReading).where(MeterReading.store_id == s.id, MeterReading.occurred_at >= since)
+                      .order_by(MeterReading.occurred_at)).all()
+    first = rows[0] if rows else None
+    prev = db.scalars(select(MeterReading).where(MeterReading.store_id == s.id, MeterReading.occurred_at < first.occurred_at)
+                      .order_by(MeterReading.occurred_at.desc()).limit(1)).first() if first else None
+    names = dict(db.execute(select(User.id, User.name)).all())
+    out = []
+    for r in rows:
+        item = {**serialize.meter(r), "recorded_by_name": names.get(r.recorded_by, "")}
+        if prev is not None:
+            issued = -(db.scalar(select(func.coalesce(func.sum(Movement.store_delta_ml), 0)).where(
+                Movement.store_id == s.id, Movement.kind == "issue",
+                Movement.occurred_at > prev.occurred_at, Movement.occurred_at <= r.occurred_at)) or 0)
+            item.update(pumped_ml=r.reading_ml - prev.reading_ml, issued_ml=issued)
+        out.append(item)
+        prev = r
+    out.reverse()
+    return {"store": serialize.store(s, store_stock_ml(db, s.id)), "readings": out,
+            "tolerance_ml": int(float(all_settings(db).get("meter_gap_litres", "5")) * 1000)}
 
 
 @router.post("/stores/{store_id}/enroll-code")

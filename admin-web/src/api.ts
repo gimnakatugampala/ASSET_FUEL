@@ -5,9 +5,10 @@ const KEY = "assetfuel.session";
 
 export type Role = "admin" | "office" | "storekeeper";
 export interface User { id: string; name: string; username: string | null; email: string | null; role: Role; store_id: string | null; active: boolean; has_pin: boolean; notify_email: boolean; last_seen_at: number | null }
-export interface Store { id: string; code: string; name: string; location_code: string; location_name: string; bc_location_code: string | null; fuel: string; capacity_ml: number | null; active: boolean; stock_ml?: number }
+export interface Store { id: string; code: string; name: string; location_code: string; location_name: string; bc_location_code: string | null; fuel: string; capacity_ml: number | null; active: boolean; stock_ml?: number; has_meter?: boolean }
+export interface MeterReading { id: string; store_id: string; store_code: string | null; reading_ml: number; note: string; recorded_by: string | null; recorded_by_name?: string; occurred_at: number; pumped_ml?: number; issued_ml?: number }
 export interface Device { id: string; name: string; letter: string; active: boolean; last_seen_at: number | null }
-export interface StoreWithDevices extends Store { devices: Device[] }
+export interface StoreWithDevices extends Store { devices: Device[]; issued_today_ml?: number; last_meter?: MeterReading | null }
 export interface DashStore extends Store { given_today_ml: number; received_today_ml: number; tablet_last_seen: number | null }
 export interface Asset { id: string; code: string; kind: "vehicle" | "machine"; plate: string; plate_digits: string; asset_type: string; ownership: "company" | "rented"; rental_supplier: string; tank_ml: number | null; home_location_code: string | null; active: boolean; label_printed_at: number | null; label_printed_by: string | null; last_30_days_ml?: number }
 export interface Location { code: string; name: string; active: boolean; from_bc: boolean; receives_barrels: boolean }

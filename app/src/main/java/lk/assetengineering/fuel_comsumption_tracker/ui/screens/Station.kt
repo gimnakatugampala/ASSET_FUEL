@@ -247,14 +247,15 @@ fun PurchaseScreen(tablet: Tablet, nav: Nav, actions: Actions) {
 
 @Composable
 fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
-    val store = tablet.store
-    val expectedList = remember(tablet.version) { store?.let { tablet.db.inTransit(it.id) } ?: emptyList() }
+    val expectedList = remember(tablet.version) { tablet.tanks.flatMap { tablet.db.inTransit(it.id) } }
     var purchaseId by rememberSaveable { mutableStateOf<String?>(null) }
     var text by rememberSaveable { mutableStateOf("") }
     var reference by rememberSaveable { mutableStateOf("") }
     var expected by rememberSaveable { mutableStateOf("") }
     val receipt = rememberReceiptState()
     val purchase: Movement? = expectedList.firstOrNull { it.id == purchaseId }
+    // A purchase goes into the tank it was bought for; anything else into the chosen tank.
+    val store = purchase?.storeId?.let { id -> tablet.tanks.firstOrNull { it.id == id } } ?: tablet.tank
     val ml = Fuel.parseMl(text)
     val expectedMl = purchase?.litresMl ?: Fuel.parseMl(expected)
     // An expected delivery already has its station receipt; other deliveries need the delivery note photo or a reason.
@@ -265,18 +266,20 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
         r.litresMl?.let { if (expected.isBlank()) expected = keypadText(it) }
     }
 
-    Screen("Add fuel", onBack = { nav.back() }, onHome = { nav.home() }, context = "Store ${store?.code ?: ""}") {
+    Screen("Add fuel", onBack = { nav.back() }, onHome = { nav.home() }, context = "Tank ${store?.code ?: ""}") {
         TwoColumns(leftWeight = 1.3f, rightWeight = 1f, left = {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (expectedList.isNotEmpty()) {
                     Hint("Expected deliveries")
                     for (p in expectedList) {
                         ListRow("truck", "In transit · ${Fuel.litresWithUnit(p.litresMl)} · receipt ${p.reference}",
-                            "${p.stationName ?: ""} · ${Fuel.shortWhen(p.occurredAt)} · ${p.slipNo}", selected = p.id == purchaseId,
+                            listOfNotNull(if (tablet.manyTanks) "for ${tablet.storeCode(p.storeId)}" else null, p.stationName,
+                                Fuel.shortWhen(p.occurredAt), p.slipNo).joinToString(" · "), selected = p.id == purchaseId,
                             onClick = { purchaseId = if (purchaseId == p.id) null else p.id }) {}
                     }
                     Hint(if (purchase == null) "Tap the delivery that arrived, or record another delivery below." else "Count the litres that arrived.")
                 }
+                if (purchase == null) TankPicker(tablet, actions, "Into tank")
                 Hint("Count what actually went into the tank or barrels.")
                 LitresPanel(text)
                 if (purchase == null) {
@@ -297,7 +300,7 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                 nav.go(Route.Sign("Add fuel", "Add to ${store?.code ?: "the store"}", litres,
                     listOfNotNull(ref.trim().takeIf { it.isNotEmpty() }?.let { if (arrived != null) it else "PO / delivery note $it" },
                         expectedMl?.let { "Expected ${Fuel.litresWithUnit(it)}" },
-                        "Stock after: ${Fuel.litresWithUnit(tablet.stockMl() + litres)}"),
+                        "Stock after: ${Fuel.litresWithUnit(tablet.stockMl(store) + litres)}"),
                     if (arrived != null) Party.Carrier else Party.Delivery, null, "Storekeeper (received by)") { signoff ->
                     tablet.receive(litres, expectedMl, ref, photo, signoff, evidence, arrived)
                 })

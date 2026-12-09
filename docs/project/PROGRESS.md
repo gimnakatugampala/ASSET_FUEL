@@ -2,6 +2,10 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22`.
 
+## 2026-12-09
+- Tanks: one tablet serves every tank at its location, with tank buttons and tank QR labels, per-tank stock and slips. Pump meter readings at the start and end of the day, compared with the slips (new "Pump meter differs from slips" alert). Admin app: tank QR labels, pump meter switch, readings with pumped vs slips, litres given today per tank. 44 server tests pass.
+- User asked to build everything left (see DECISIONS 2026-12-09). Order: count overdue and register health, deactivation guard, transfers between stores, barrel register, evidence history, reports and efficiency, station statement check, BC purchase orders (off), BC drafts (off), SMS/WhatsApp slot (off), station logins, fuel cards, tank sensors.
+
 ## 2026-12-08 (late night)
 - Receipt scanning: the tablet reads station receipts and delivery notes (ML Kit, offline) and fills the form for checking. "Photo already used" and "typed in, no photo" checks. Fuel bought into barrels is tracked in transit to a store and received with any loss flagged.
 - Server: 5 new alert rules (no photo, value changed by hand, photo reused, loss in transit, purchase not received). 41 tests pass. Admin app shows camera-read vs saved values, the text read, purchase and delivery links.

@@ -88,6 +88,8 @@ class Store(Revisioned, Base):
     fuel: Mapped[str] = mapped_column(String(40), default="Diesel")
     capacity_ml: Mapped[int | None] = mapped_column(BigInteger)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The tank's pump has a litre meter that storekeepers read at the start and end of the day.
+    has_meter: Mapped[bool] = mapped_column(Boolean, default=False)
     location: Mapped[Location] = relationship()
 
 
@@ -283,6 +285,23 @@ class Signature(Base):
     role: Mapped[str] = mapped_column(String(12), primary_key=True)  # requested | issued | certified
     png: Mapped[bytes] = mapped_column(LargeBinary)
     sha256: Mapped[str] = mapped_column(String(64))
+
+
+class MeterReading(Base):
+    """The pump meter total of a tank, read by the storekeeper. Litres between two readings are
+    compared with the slips issued from that tank in the same time."""
+    __tablename__ = "meter_reading"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, unique=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("store.id"), index=True)
+    reading_ml: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str] = mapped_column(String(250), default="")
+    recorded_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    device_id: Mapped[str | None] = mapped_column(ForeignKey("device.id"))
+    occurred_at: Mapped[datetime] = mapped_column(UTC(), index=True)
+    received_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    store: Mapped[Store] = relationship()
 
 
 class Alert(Base):

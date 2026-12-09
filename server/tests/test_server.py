@@ -482,3 +482,96 @@ def test_search_movements(client, setup, admin):
     r = client.get("/api/v1/admin/movements?q=3374", headers=admin).json()
     assert r["total"] == 1 and r["items"][0]["slip_no"] == "GIN-KDW-A00099"
     assert client.get("/api/v1/admin/movements?kind=issue", headers=admin).json()["total"] == 2
+
+
+# ---------------------------------------------------------------- tanks and pump meters
+
+def second_tank(client, admin, has_meter=True, location="KDW-FUEL1", code="KDW-FUEL2"):
+    r = client.post("/api/v1/admin/stores", headers=admin, json={
+        "code": code, "name": "Second tank", "location_code": location, "opening_litres": 500,
+        "opening_date": (date.today() - timedelta(days=30)).isoformat(), "has_meter": has_meter})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_one_tablet_issues_from_every_tank_at_its_location(client, setup, admin):
+    tank2 = second_tank(client, admin)
+    other = second_tank(client, admin, location="VIC01", code="VIC-FUEL1")
+    out = sync(client, setup, movements=[issue(setup, 40, store_id=tank2["id"]), issue(setup, 10)])
+    assert len(out["accepted"]) == 2
+    tanks = {t["code"]: t for t in out["tanks"]}
+    assert set(tanks) == {"KDW-FUEL1", "KDW-FUEL2"} and out["tanks"][0]["code"] == "KDW-FUEL1"
+    assert tanks["KDW-FUEL2"]["stock_ml"] == 460_000 and tanks["KDW-FUEL1"]["stock_ml"] == 990_000
+    assert {m["store_code"] for m in out["movements"] if m["kind"] == "issue"} == {"KDW-FUEL1", "KDW-FUEL2"}
+    refused = sync(client, setup, movements=[issue(setup, 5, store_id=other["id"])])["rejected"]
+    assert "not at this tablet's location" in refused[0]["reason"]
+    count = {"id": uid(), "slip_no": "CNT-KDW-A00001", "occurred_at": at(0), "counted_ml": 460_000,
+             "expected_ml": 460_000, "recorded_by": setup["keeper"]["id"], "store_id": tank2["id"]}
+    assert sync(client, setup, counts=[count])["accepted"] == [count["id"]]
+    pdf = client.post("/api/v1/admin/stores/labels.pdf", headers=admin, json={"store_ids": [tank2["id"], setup["store"]["id"]]})
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+
+def test_pump_meter_compared_with_slips(client, setup, admin):
+    tank2 = second_tank(client, admin)
+    meter = lambda ml, hours_ago: {"id": uid(), "store_id": tank2["id"], "reading_ml": ml, "occurred_at": at(hours_ago),
+                                   "recorded_by": setup["keeper"]["id"]}
+    # No meter on the first tank: refused.
+    assert "pump meter" in sync(client, setup, meters=[dict(meter(1, 9), store_id=setup["store"]["id"])])["rejected"][0]["reason"]
+    # Morning 100,000 L; 60 L on slips; evening 100,062 L: within the 5 L tolerance.
+    out = sync(client, setup, movements=[issue(setup, 60, store_id=tank2["id"], hours_ago=4)],
+               meters=[meter(100_000_000, 8), meter(100_062_000, 1)])
+    assert len(out["accepted"]) == 3 and len(out["meters"]) == 2
+    assert _alerts(client, admin, "meter_gap") == []
+    # Next day the pump gives 100 L but slips show only 30 L.
+    sync(client, setup, movements=[issue(setup, 30, store_id=tank2["id"], hours_ago=0.5)], meters=[meter(100_162_000, 0)])
+    gap = _alerts(client, admin, "meter_gap")
+    assert len(gap) == 1 and "70 L more than the slips" in gap[0]["title"]
+    # A reading lower than the last one.
+    sync(client, setup, meters=[meter(100_000_500, -1)])
+    assert any("backwards" in a["title"] for a in _alerts(client, admin, "meter_gap"))
+    readings = client.get(f"/api/v1/admin/stores/{tank2['id']}/meters", headers=admin).json()["readings"]
+    assert readings[1]["pumped_ml"] == 100_000 and readings[1]["issued_ml"] == 30_000
+    listed = {s["code"]: s for s in client.get("/api/v1/admin/stores", headers=admin).json()}
+    assert listed["KDW-FUEL2"]["last_meter"]["reading_ml"] == 100_000_500 and listed["KDW-FUEL2"]["has_meter"]
+
+
+def test_tablet_letters_unique_across_a_location(client, setup, admin):
+    tank2 = second_tank(client, admin)
+    code = client.post(f"/api/v1/admin/stores/{tank2['id']}/enroll-code", headers=admin).json()["code"]
+    letter = client.post("/api/v1/tablet/enroll", json={"code": code, "device_name": "Tab 2"}).json()["letter"]
+    assert letter != setup["letter"]
+
+
+# ---------------------------------------------------------------- register health and closing
+
+def test_count_overdue_alert_and_register_health(client, setup, admin):
+    from datetime import datetime, timedelta, timezone
+    from assetfuel import alerts as rules
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc))
+        db.commit()
+    overdue = _alerts(client, admin, "count_overdue")  # opening stock is 30 days old, never counted
+    assert len(overdue) == 1 and "KDW-FUEL1" in overdue[0]["title"]
+    items = client.get("/api/v1/admin/health", headers=admin).json()["items"]
+    kinds = {i["kind"] for i in items}
+    assert {"count_overdue", "no_label", "keeper_quiet"} <= kinds and "no_opening" not in kinds
+    count = {"id": uid(), "slip_no": "CNT-9", "occurred_at": at(0), "expected_ml": 1_000_000, "counted_ml": 1_000_000}
+    sync(client, setup, counts=[count])
+    assert _alerts(client, admin, "count_overdue") == []
+    kinds = {i["kind"] for i in client.get("/api/v1/admin/health", headers=admin).json()["items"]}
+    assert "count_overdue" not in kinds
+
+
+def test_store_and_location_cannot_close_while_in_use(client, setup, admin):
+    store_id = setup["store"]["id"]
+    blockers = client.get(f"/api/v1/admin/stores/{store_id}/close-check", headers=admin).json()["blockers"]
+    assert any("holds 1" in b for b in blockers) and any("Sunil" in b for b in blockers) and any("tablet" in b for b in blockers)
+    r = client.patch(f"/api/v1/admin/stores/{store_id}", headers=admin, json={"active": False})
+    assert r.status_code == 409 and "still holds" in r.json()["detail"]
+    r = client.patch("/api/v1/admin/locations/KDW-FUEL1", headers=admin, json={"active": False})
+    assert r.status_code == 409 and "KDW-FUEL1" in r.json()["detail"]
+    assert client.patch("/api/v1/admin/locations/VIC01", headers=admin, json={"active": False}).status_code == 200
+    # An empty store with nobody on it closes.
+    empty = client.post("/api/v1/admin/stores", headers=admin, json={"code": "VIC-FUEL9", "name": "Spare", "location_code": "KDW-FUEL1"}).json()
+    assert client.patch(f"/api/v1/admin/stores/{empty['id']}", headers=admin, json={"active": False}).status_code == 200

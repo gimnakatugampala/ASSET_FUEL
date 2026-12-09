@@ -169,4 +169,18 @@ class FuelTest {
         assertEquals(1_250_050L, Fuel.parseCents("12,500.50"))
         assertEquals("TR-KDW-FUEL1-A00007", Fuel.slipNo("purchase", "KDW-FUEL1", "A", 7))
     }
+
+    @Test
+    fun pumpMeterTotalsAndTankLabels() {
+        var text = ""
+        for (k in "1234567.8") text = Fuel.keypad(text, k.toString(), maxWhole = 9)
+        assertEquals("1234567.8", text)
+        assertEquals(1_234_567_800L, Fuel.parseMl(text))
+        assertEquals("12345", "123456".fold("") { t, k -> Fuel.keypad(t, k.toString()) })
+        assertEquals("TANK:KDW-FUEL2", Fuel.qrCode("tank:kdw-fuel2"))
+        val morning = 1_765_252_800_000L // 9 Dec 2025 09:30 in Colombo
+        assertTrue(Fuel.sameDay(morning, morning + 8 * 3_600_000L))
+        assertFalse(Fuel.sameDay(morning, morning + 15 * 3_600_000L))
+        assertEquals(9, Fuel.hourOf(morning))
+    }
 }

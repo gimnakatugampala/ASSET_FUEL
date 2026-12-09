@@ -28,6 +28,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "bc_unmatched_hours": "24",
     "quick_litres": "20,40,60,80,100,200",
     "transit_hours": "24",
+    "meter_gap_litres": "5",
+    "count_days": "7",
     "slip_company_name": "ASSET ENGINEERING (PRIVATE) LIMITED",
     "slip_company_address": "No.34, Ward Place, Colombo 07, Sri Lanka.",
 }

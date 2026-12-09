@@ -41,6 +41,7 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.screens.FixScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.FoundScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HistoryScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HomeScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.MeterScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.LitresScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideChoiceScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideScreen
@@ -118,7 +119,7 @@ fun App(tablet: Tablet) {
             print = { movementId, reprint, onDone ->
                 scope.launch {
                     val m = tablet.db.movement(movementId)
-                    val store = tablet.store
+                    val store = m?.let { tablet.tankOf(it) }
                     if (m == null || store == null) { onDone("Slip not found"); return@launch }
                     val address = tablet.printerAddress()
                     val header = SlipPrinter.Header(tablet.companyName(), tablet.companyAddress())
@@ -169,7 +170,7 @@ fun App(tablet: Tablet) {
 @Composable
 private fun Screens(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
     when (val r = nav.current) {
-        Route.Home -> HomeScreen(tablet, nav)
+        Route.Home -> HomeScreen(tablet, nav, actions)
         is Route.Choose -> ChooseScreen(tablet, nav, actions, r.job)
         is Route.Found -> FoundScreen(tablet, nav, actions, r.job, r.asset)
         is Route.Litres -> LitresScreen(tablet, nav, r.target, r.method)
@@ -180,7 +181,8 @@ private fun Screens(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit
         is Route.Outside -> OutsideScreen(tablet, nav, actions, r.asset, r.method, sync)
         Route.OutsideChoice -> OutsideChoiceScreen(nav)
         Route.Purchase -> PurchaseScreen(tablet, nav, actions)
-        Route.Count -> CountScreen(tablet, nav, sync)
+        Route.Count -> CountScreen(tablet, nav, actions, sync)
+        is Route.Meter -> MeterScreen(tablet, nav, r.storeId, sync)
         Route.Slips -> SlipsScreen(tablet, nav)
         is Route.Slip -> SlipScreen(tablet, nav, actions, r.movementId)
         is Route.Fix -> FixScreen(tablet, nav, r.movementId, sync)

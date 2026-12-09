@@ -18,8 +18,8 @@ from ..config import settings
 from ..db import get_db
 from ..deps import current_device
 from ..ledger import (all_settings, audit, content_hash, ms_to_dt, next_revision, store_stock_ml)
-from ..models import (Asset, CorrectionRequest, Device, EnrollCode, Location, Movement, Photo, Reprint, Signature,
-                      Station, StockCount, Store, User)
+from ..models import (Asset, CorrectionRequest, Device, EnrollCode, Location, MeterReading, Movement, Photo, Reprint,
+                      Signature, Station, StockCount, Store, User)
 from ..security import new_device_token, token_hash
 
 router = APIRouter(prefix="/api/v1/tablet", tags=["tablet"])
@@ -31,7 +31,7 @@ MAX_PHOTO = 4 * 1024 * 1024
 MAX_SIGNATURE = 120 * 1024
 SIGNATURE_ROLES = ("requested", "issued", "certified")
 PNG = b"\x89PNG\r\n\x1a\n"
-TABLET_SETTINGS = ("quick_litres", "max_issue_l_vehicle", "max_issue_l_machine", "refuel_hours",
+TABLET_SETTINGS = ("quick_litres", "max_issue_l_vehicle", "max_issue_l_machine", "refuel_hours", "meter_gap_litres",
                    "slip_company_name", "slip_company_address")
 
 
@@ -74,6 +74,7 @@ class MovementIn(BaseModel):
     photo_fingerprint: str = Field(default="", max_length=16)
     dest_store_id: str | None = None  # purchase: the store the barrels go to (default: this tablet's store)
     purchase_id: str | None = None  # receipt: the purchase in transit that arrived
+    store_id: str | None = None  # the tank it was issued from or received into (default: the tablet's own tank)
 
 
 class CountIn(BaseModel):
@@ -82,6 +83,16 @@ class CountIn(BaseModel):
     occurred_at: int
     expected_ml: int = Field(ge=-MAX_ML, le=MAX_ML)
     counted_ml: int = Field(ge=0, le=MAX_ML)
+    note: str = Field(default="", max_length=250)
+    recorded_by: str | None = None
+    store_id: str | None = None  # the tank counted
+
+
+class MeterIn(BaseModel):
+    id: str
+    store_id: str
+    reading_ml: int = Field(ge=0, le=100_000_000_000)
+    occurred_at: int
     note: str = Field(default="", max_length=250)
     recorded_by: str | None = None
 
@@ -108,6 +119,7 @@ class SyncIn(BaseModel):
     counts: list[CountIn] = Field(default_factory=list, max_length=50)
     corrections: list[CorrectionIn] = Field(default_factory=list, max_length=50)
     reprints: list[ReprintIn] = Field(default_factory=list, max_length=200)
+    meters: list[MeterIn] = Field(default_factory=list, max_length=50)
 
 
 class Rejected(Exception):
@@ -123,7 +135,9 @@ def enroll(body: EnrollIn, db: Session = Depends(get_db)):
     store = db.get(Store, code.store_id)
     if store is None or not store.active:
         raise HTTPException(400, "This store is not active")
-    used = {d.letter for d in db.scalars(select(Device).where(Device.store_id == store.id))}
+    # Letters are unique across the location, because a tablet issues from every tank there.
+    used = {d.letter for d in db.scalars(select(Device).join(Store, Device.store_id == Store.id)
+                                         .where(Store.location_code == store.location_code))}
     letter = next(l for l in "ABCDEFGHJKLMNPQRSTUVWXYZ" if l not in used)
     token, hashed = new_device_token()
     device = Device(store_id=store.id, name=body.device_name.strip() or "Tablet", letter=letter, token_hash=hashed)
@@ -133,6 +147,23 @@ def enroll(body: EnrollIn, db: Session = Depends(get_db)):
     audit(db, code.created_by, "device.enrolled", device.id, f"{store.code} tablet {letter}")
     db.commit()
     return {"device_id": device.id, "token": token, "letter": letter, "store": serialize.store(store, store_stock_ml(db, store.id))}
+
+
+def tanks(db: Session, device: Device) -> list[Store]:
+    """Every active tank at the tablet's location. The tablet's own tank comes first."""
+    home = device.store
+    rows = db.scalars(select(Store).where(Store.location_code == home.location_code, Store.active.is_(True))
+                      .order_by(Store.code)).all()
+    return [home] + [s for s in rows if s.id != home.id]
+
+
+def _tank(db: Session, device: Device, store_id: str | None) -> Store:
+    if not store_id or store_id == device.store_id:
+        return device.store
+    tank = db.get(Store, store_id)
+    if tank is None or not tank.active or tank.location_code != device.store.location_code:
+        raise Rejected("This tank is not at this tablet's location")
+    return tank
 
 
 def _check_id(value: str) -> None:
@@ -167,7 +198,7 @@ def _signatures(data: MovementIn) -> dict[str, bytes]:
 def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement | None:
     """Returns the new row, or None when the same record was already accepted."""
     _check_id(data.id)
-    store = device.store
+    store = _tank(db, device, data.store_id)
     payload = data.model_dump()
     digest = content_hash(payload)
     existing = db.get(Movement, data.id)
@@ -279,7 +310,8 @@ def _accept_count(db: Session, device: Device, data: CountIn) -> None:
             raise Rejected(f"Count {data.slip_no} was already uploaded with different details")
         return
     user = _user(db, data.recorded_by, device.store)
-    c = StockCount(id=data.id, revision=next_revision(db), slip_no=data.slip_no, store_id=device.store_id,
+    tank = _tank(db, device, data.store_id)
+    c = StockCount(id=data.id, revision=next_revision(db), slip_no=data.slip_no, store_id=tank.id,
                    expected_ml=data.expected_ml, counted_ml=data.counted_ml, note=data.note.strip(),
                    counted_by=user.id if user else None, device_id=device.id, occurred_at=ms_to_dt(data.occurred_at),
                    content_hash=digest)
@@ -324,6 +356,27 @@ def _accept_reprint(db: Session, device: Device, data: ReprintIn) -> None:
     alerts.check_reprint(db, r)
 
 
+def _accept_meter(db: Session, device: Device, data: MeterIn) -> None:
+    _check_id(data.id)
+    digest = content_hash(data.model_dump())
+    existing = db.get(MeterReading, data.id)
+    if existing is not None:
+        if existing.content_hash != digest:
+            raise Rejected("This meter reading was already uploaded with different details")
+        return
+    tank = _tank(db, device, data.store_id)
+    if not tank.has_meter:
+        raise Rejected(f"{tank.code} is not set up with a pump meter")
+    user = _user(db, data.recorded_by, device.store)
+    r = MeterReading(id=data.id, revision=next_revision(db), store_id=tank.id, reading_ml=data.reading_ml,
+                     note=data.note.strip(), recorded_by=user.id if user else None, device_id=device.id,
+                     occurred_at=ms_to_dt(data.occurred_at), content_hash=digest)
+    db.add(r)
+    db.flush()
+    db.refresh(r)
+    alerts.check_meter(db, r)
+
+
 def _apply(db: Session, fn, device: Device, item, accepted: list, rejected: list) -> None:
     savepoint = db.begin_nested()
     try:
@@ -347,21 +400,28 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         _apply(db, _accept_correction, device, item, accepted, rejected)
     for item in body.reprints:
         _apply(db, _accept_reprint, device, item, accepted, rejected)
+    for item in sorted(body.meters, key=lambda x: x.occurred_at):
+        _apply(db, _accept_meter, device, item, accepted, rejected)
     db.commit()
 
     cursor = body.cursor
     store = device.store
+    tank_list = tanks(db, device)
+    tank_ids = [t.id for t in tank_list]
     assets = db.scalars(select(Asset).where(Asset.revision > cursor)).all()
     locations = db.scalars(select(Location).where(Location.revision > cursor)).all()
     stations = db.scalars(select(Station).where(Station.revision > cursor)).all()
     # Every changed storekeeper is sent, so a tablet also learns when someone moves away from its store.
     keepers = db.scalars(select(User).where(User.role == "storekeeper", User.revision > cursor)).all()
     movements = db.scalars(select(Movement).where(Movement.revision > cursor, or_(
-        Movement.store_id == store.id, Movement.device_id == device.id)).order_by(Movement.revision).limit(500)).all()
-    counts = db.scalars(select(StockCount).where(StockCount.revision > cursor, StockCount.store_id == store.id)).all()
+        Movement.store_id.in_(tank_ids), Movement.device_id == device.id)).order_by(Movement.revision).limit(500)).all()
+    counts = db.scalars(select(StockCount).where(StockCount.revision > cursor, StockCount.store_id.in_(tank_ids))).all()
     corrections = db.scalars(select(CorrectionRequest).join(Movement, CorrectionRequest.movement_id == Movement.id)
-                             .where(CorrectionRequest.revision > cursor, Movement.store_id == store.id)).all()
-    revisions = [cursor] + [r.revision for group in (assets, locations, stations, keepers, movements, counts, corrections) for r in group]
+                             .where(CorrectionRequest.revision > cursor, Movement.store_id.in_(tank_ids))).all()
+    meters = db.scalars(select(MeterReading).where(MeterReading.revision > cursor, MeterReading.store_id.in_(tank_ids))
+                        .order_by(MeterReading.occurred_at)).all()
+    revisions = [cursor] + [r.revision for group in (assets, locations, stations, keepers, movements, counts, corrections, meters)
+                            for r in group]
     more = len(movements) == 500
     new_cursor = max(revisions) if not more else movements[-1].revision
     names = {u.id: u.name for u in db.scalars(select(User).where(User.role == "storekeeper"))}
@@ -371,12 +431,14 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         "server_time": int(datetime.now(timezone.utc).timestamp() * 1000),
         "device": {"id": device.id, "letter": device.letter, "name": device.name},
         "store": serialize.store(store, store_stock_ml(db, store.id)),
+        "tanks": [serialize.store(t, store_stock_ml(db, t.id)) for t in tank_list],
+        "meters": [serialize.meter(r) for r in meters],
         "assets": [serialize.asset(a) for a in assets],
         "locations": [serialize.location(l) for l in locations],
         "stations": [serialize.station(s) for s in stations],
         "stores": [{"id": s.id, "code": s.code, "name": s.name, "active": s.active}
                    for s in db.scalars(select(Store).order_by(Store.code))],
-        "storekeepers": [serialize.storekeeper_for_tablet(u) if u.store_id in (None, store.id) and u.active
+        "storekeepers": [serialize.storekeeper_for_tablet(u) if (u.store_id is None or u.store_id in tank_ids) and u.active
                          else {"id": u.id, "name": u.name, "pin_hash": None, "active": False} for u in keepers],
         "movements": [serialize.movement(m, names) for m in movements],
         "counts": [serialize.count(c) for c in counts],

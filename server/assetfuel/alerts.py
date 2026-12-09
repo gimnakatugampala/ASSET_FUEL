@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .ledger import get_setting, litres, setting_float, store_stock_ml
-from .models import Alert, Asset, BcEntry, CorrectionRequest, Movement, Photo, Reprint, StockCount, Store, User
+from .models import (Alert, Asset, BcEntry, CorrectionRequest, MeterReading, Movement, Photo, Reprint, StockCount, Store,
+                     User)
 
 RULES = {
     "tank_exceeded": "Too much for the tank",
@@ -38,6 +39,8 @@ RULES = {
     "photo_reused": "Photo already used",
     "transit_loss": "Loss in transit",
     "transit_overdue": "Purchase not received",
+    "meter_gap": "Pump meter differs from slips",
+    "count_overdue": "Stock count overdue",
 }
 
 FINGERPRINT_DISTANCE = 6  # of 64 bits: the same paper photographed again still matches
@@ -225,6 +228,7 @@ def _check_refuel(db: Session, m: Movement, asset: Asset) -> None:
 
 
 def check_count(db: Session, c: StockCount) -> None:
+    resolve_where(db, None, f"Counted with {c.slip_no}", rule="count_overdue", store_id=c.store_id)
     diff = c.counted_ml - c.expected_ml
     limit = max(abs(c.expected_ml) * setting_float(db, "count_gap_percent") / 100, setting_float(db, "count_gap_litres") * 1000)
     if diff == 0:
@@ -235,6 +239,34 @@ def check_count(db: Session, c: StockCount) -> None:
     raise_alert(db, "count_gap", severity, f"{c.store.code}: stock {litres(abs(diff))} L {word}",
                 f"Counted {litres(c.counted_ml)} L, recorded {litres(c.expected_ml)} L. Count {c.slip_no}.",
                 c.id, count_id=c.id, store_id=c.store_id)
+
+
+def check_meter(db: Session, r: MeterReading) -> None:
+    """Litres the pump meter moved since the last reading against the litres on slips issued from that tank."""
+    prev = db.scalars(select(MeterReading).where(MeterReading.store_id == r.store_id, MeterReading.id != r.id,
+                                                 MeterReading.occurred_at <= r.occurred_at)
+                      .order_by(MeterReading.occurred_at.desc()).limit(1)).first()
+    if prev is None:
+        return
+    code = r.store.code
+    when = _local(r.occurred_at).strftime("%d %b %H:%M")
+    if r.reading_ml < prev.reading_ml:
+        raise_alert(db, "meter_gap", "high", f"{code}: pump meter went backwards",
+                    f"Read {litres(r.reading_ml)} L at {when}, but {litres(prev.reading_ml)} L earlier. "
+                    "Check the reading, or note it if the meter was replaced.", f"back:{r.id}", store_id=r.store_id)
+        return
+    pumped = r.reading_ml - prev.reading_ml
+    slips = -(db.scalar(select(func.coalesce(func.sum(Movement.store_delta_ml), 0)).where(
+        Movement.store_id == r.store_id, Movement.kind == "issue",
+        Movement.occurred_at > prev.occurred_at, Movement.occurred_at <= r.occurred_at)) or 0)
+    gap = pumped - slips
+    if abs(gap) <= setting_float(db, "meter_gap_litres") * 1000:
+        return
+    word = "more than" if gap > 0 else "less than"
+    severity = "high" if gap > 0 else "medium"
+    raise_alert(db, "meter_gap", severity, f"{code}: pump gave {litres(abs(gap))} L {word} the slips",
+                f"Meter moved {litres(pumped)} L between {_local(prev.occurred_at).strftime('%d %b %H:%M')} and {when}; "
+                f"slips from this tank add up to {litres(slips)} L.", f"gap:{r.id}", store_id=r.store_id)
 
 
 def check_correction(db: Session, cr: CorrectionRequest) -> None:
@@ -280,6 +312,19 @@ def run_periodic(db: Session, now: datetime | None = None) -> None:
         _check_bc_missing(db, now)
     _check_typed_ratio(db, now)
     _check_transit(db, now)
+    _check_counts_overdue(db, now)
+
+
+def _check_counts_overdue(db: Session, now: datetime) -> None:
+    from .health import count_due_since  # health imports ledger only; kept local to avoid a cycle later
+    days = setting_float(db, "count_days")
+    for s in db.scalars(select(Store).where(Store.active.is_(True))):
+        since = count_due_since(db, s)
+        if since is None or now - since <= timedelta(days=days):
+            continue
+        raise_alert(db, "count_overdue", "medium", f"{s.code}: stock count overdue",
+                    f"Not counted since {_local(since).strftime('%d %b')}. Counts are due every {days:g} days.",
+                    f"{s.id}:{_local(since).date()}", store_id=s.id)
 
 
 def _check_transit(db: Session, now: datetime) -> None:
