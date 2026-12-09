@@ -56,12 +56,15 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120))
     username: Mapped[str | None] = mapped_column(String(80), unique=True)
     email: Mapped[str | None] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(20))  # admin | office | storekeeper
+    role: Mapped[str] = mapped_column(String(20))  # admin | office | storekeeper | station
     password_hash: Mapped[str | None] = mapped_column(String(300))
     pin_hash: Mapped[str | None] = mapped_column(String(300))
     store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"))
+    station_id: Mapped[str | None] = mapped_column(ForeignKey("station.id"))  # role "station": the attendant's station
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_email: Mapped[bool] = mapped_column(Boolean, default=True)
+    phone: Mapped[str | None] = mapped_column(String(30))  # for SMS / WhatsApp alerts, with country code
+    notify_text: Mapped[bool] = mapped_column(Boolean, default=False)
     last_seen_at: Mapped[datetime | None] = mapped_column(UTC())
     revision: Mapped[int] = mapped_column(BigInteger, default=0, index=True)
     created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
@@ -93,6 +96,8 @@ class Store(Revisioned, Base):
     # How this store handles barrels: disposable (single use), litres (counted only in litres),
     # tracked (each reusable barrel has its own QR label and status).
     barrel_mode: Mapped[str] = mapped_column(String(12), default="litres")
+    # A level sensor in the tank posts readings with this key (only its hash is kept).
+    sensor_key_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     location: Mapped[Location] = relationship()
 
 
@@ -132,6 +137,7 @@ class Asset(Revisioned, Base):
     rental_supplier: Mapped[str] = mapped_column(String(120), default="")
     tank_ml: Mapped[int | None] = mapped_column(BigInteger)
     home_location_code: Mapped[str | None] = mapped_column(String(20))
+    fuel_card_no: Mapped[str | None] = mapped_column(String(30), unique=True)  # the station fleet card, if it has one
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     label_printed_at: Mapped[datetime | None] = mapped_column(UTC())
     label_printed_by: Mapped[str | None] = mapped_column(String(120))
@@ -139,7 +145,7 @@ class Asset(Revisioned, Base):
 
 
 class Station(Revisioned, Base):
-    """An outside filling station. No login, no QR."""
+    """An outside filling station. Its attendants may get a login (role "station") to confirm fills."""
     __tablename__ = "station"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(120))
@@ -169,6 +175,7 @@ class Movement(Base):
     dest_store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"), index=True)  # transfer: receiving store
     asset_id: Mapped[str | None] = mapped_column(ForeignKey("asset.id"), index=True)
     dest_location_code: Mapped[str | None] = mapped_column(String(20))
+    work_site_code: Mapped[str | None] = mapped_column(String(20))  # where the vehicle or machine works, if told
     station_id: Mapped[str | None] = mapped_column(ForeignKey("station.id"))
     litres_ml: Mapped[int] = mapped_column(BigInteger)  # always positive, the amount on the slip
     store_delta_ml: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -213,12 +220,15 @@ class Movement(Base):
     erp_entry_no: Mapped[int | None] = mapped_column(BigInteger)
     erp_linked_by: Mapped[str | None] = mapped_column(String(20))  # auto | manual
     erp_posted_at: Mapped[datetime | None] = mapped_column(UTC())
+    # The admin looked at the photo and evidence history and found it in order.
+    evidence_reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    evidence_reviewed_at: Mapped[datetime | None] = mapped_column(UTC())
 
     store: Mapped[Store | None] = relationship(foreign_keys=[store_id])
     dest_store: Mapped[Store | None] = relationship(foreign_keys=[dest_store_id])
     asset: Mapped[Asset | None] = relationship()
     station: Mapped[Station | None] = relationship()
-    recorder: Mapped[User | None] = relationship()
+    recorder: Mapped[User | None] = relationship(foreign_keys=[recorded_by])
     device: Mapped["Device | None"] = relationship()
 
     __table_args__ = (Index("ix_movement_asset_time", "asset_id", "occurred_at"),)
@@ -283,6 +293,45 @@ class Photo(Base):
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(Integer)
     uploaded_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
+class Evidence(Base):
+    """A photo added to an entry after it was saved: a clearer receipt, the missing receipt, or proof for a
+    correction. Append-only: the original photo and the saved values never change; each addition is a new version."""
+    __tablename__ = "evidence"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, unique=True)
+    movement_id: Mapped[str] = mapped_column(ForeignKey("movement.id"), index=True)
+    request_id: Mapped[str | None] = mapped_column(ForeignKey("evidence_request.id"))
+    note: Mapped[str] = mapped_column(String(250), default="")
+    read_litres_ml: Mapped[int | None] = mapped_column(BigInteger)  # what the camera read on this photo
+    read_reference: Mapped[str] = mapped_column(String(80), default="")
+    read_amount_cents: Mapped[int | None] = mapped_column(BigInteger)
+    ocr_text: Mapped[str] = mapped_column(Text, default="")
+    photo_fingerprint: Mapped[str] = mapped_column(String(16), default="")
+    path: Mapped[str | None] = mapped_column(String(300))
+    sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    size: Mapped[int | None] = mapped_column(Integer)
+    recorded_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    device_id: Mapped[str | None] = mapped_column(ForeignKey("device.id"))
+    occurred_at: Mapped[datetime] = mapped_column(UTC())
+    received_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    movement: Mapped[Movement] = relationship()
+
+
+class EvidenceRequest(Base):
+    """The admin asks the storekeeper for a (better) photo of an entry. It shows on the tablet until a photo arrives."""
+    __tablename__ = "evidence_request"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    revision: Mapped[int] = mapped_column(BigInteger, unique=True)
+    movement_id: Mapped[str] = mapped_column(ForeignKey("movement.id"), index=True)
+    note: Mapped[str] = mapped_column(String(250), default="")
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open | done | cancelled
+    requested_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    requested_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    done_at: Mapped[datetime | None] = mapped_column(UTC())
+    movement: Mapped[Movement] = relationship()
 
 
 class Signature(Base):
@@ -372,6 +421,7 @@ class Alert(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(UTC())
     resolution: Mapped[str] = mapped_column(String(250), default="")
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)
+    texted: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class BcEntry(Base):
@@ -388,6 +438,73 @@ class BcEntry(Base):
     movement_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"))
     match: Mapped[str] = mapped_column(String(12), default="")  # slip | probable | none
     fetched_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
+class ExpectedDelivery(Revisioned, Base):
+    """An open Business Central purchase order line for diesel, copied read-only.
+
+    Tablets show it under Add fuel so the storekeeper can pick it: the PO number and the
+    litres still to come are filled in. BC stays the record; this copy is refreshed each sync.
+    status: open (litres still outstanding) | received (a receipt in the app used it) | closed (gone from BC)
+    """
+    __tablename__ = "expected_delivery"
+    id: Mapped[str] = mapped_column(String(60), primary_key=True)  # "<document no>/<line no>"
+    document_no: Mapped[str] = mapped_column(String(40), index=True)
+    line_no: Mapped[int] = mapped_column(Integer, default=0)
+    vendor: Mapped[str] = mapped_column(String(120), default="")
+    location_code: Mapped[str] = mapped_column(String(20), default="")
+    store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"), index=True)
+    outstanding_ml: Mapped[int] = mapped_column(BigInteger, default=0)
+    expected_date: Mapped[str] = mapped_column(String(10), default="")
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)
+    movement_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"))
+    fetched_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
+class BcDraft(Base):
+    """One draft journal line this server wrote to Business Central for a slip (write-back, off by default)."""
+    __tablename__ = "bc_draft"
+    movement_id: Mapped[str] = mapped_column(ForeignKey("movement.id"), primary_key=True)
+    template: Mapped[str] = mapped_column(String(20), default="")
+    batch: Mapped[str] = mapped_column(String(20), default="")
+    line_no: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(10), default="written")  # written | failed
+    error: Mapped[str] = mapped_column(String(250), default="")
+    written_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
+class StationFill(Base):
+    """A fill that a filling station attendant confirmed in the station page.
+
+    Not a stock movement: it is the station's own word, matched to the storekeeper's outside-fuel slip.
+    status: open (no slip yet) | matched | differs (a slip with the same receipt has other litres or vehicle)
+    """
+    __tablename__ = "station_fill"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    station_id: Mapped[str] = mapped_column(ForeignKey("station.id"), index=True)
+    asset_id: Mapped[str | None] = mapped_column(ForeignKey("asset.id"), index=True)
+    card_no: Mapped[str] = mapped_column(String(30), default="")
+    litres_ml: Mapped[int] = mapped_column(BigInteger)
+    reference: Mapped[str] = mapped_column(String(80), default="")  # station receipt number
+    reading: Mapped[str] = mapped_column(String(30), default="")
+    occurred_at: Mapped[datetime] = mapped_column(UTC(), index=True)
+    recorded_by: Mapped[str] = mapped_column(ForeignKey("user_account.id"))
+    movement_id: Mapped[str | None] = mapped_column(ForeignKey("movement.id"), index=True)
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)
+    created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    station: Mapped[Station] = relationship()
+    asset: Mapped[Asset | None] = relationship()
+
+
+class SensorReading(Base):
+    """A tank level reading from a level sensor."""
+    __tablename__ = "sensor_reading"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("store.id"), index=True)
+    level_ml: Mapped[int] = mapped_column(BigInteger)
+    occurred_at: Mapped[datetime] = mapped_column(UTC(), index=True)
+    received_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    checked: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
 
 
 class Setting(Base):

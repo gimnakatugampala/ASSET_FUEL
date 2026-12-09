@@ -209,6 +209,10 @@ fun SlipScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) {
                 }
                 PlainButton("Ask the admin to fix the litres") { nav.go(Route.Fix(m.id)) }
             }
+            if (m.kind in listOf("receipt", "outside", "purchase", "transfer") && m.pending != 2) {
+                val added = remember(v, m.id) { tablet.db.evidenceCount(m.id) }
+                PlainButton(if (added > 0) "Add another photo ($added added)" else "Add a photo of the receipt") { nav.go(Route.AddPhoto(m.id)) }
+            }
             if (asset != null) PlainButton("Fuel history of ${asset.plate}") { nav.go(Route.History(asset)) }
             Spacer(Modifier.weight(1f))
             PlainButton("Back to list") { nav.back() }

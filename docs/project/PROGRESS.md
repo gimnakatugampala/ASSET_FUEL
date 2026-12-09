@@ -2,6 +2,13 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22`.
 
+## 2026-12-09 (later)
+- Evidence history: photos added later, photo requests from the admin, evidence review. Work site on Give fuel. Reports by type, ownership, rental supplier and work site, with km/L and L/h where readings support it. Station statement upload and check.
+- Business Central: open purchase orders on the tablet's Add fuel, and draft GIN/GRN journal lines. Both are built and tested against a fake BC, and both stay off until the BC pages are published and IT agrees (see server/README.md).
+- SMS/WhatsApp alert texts through a provider slot (webhook or Twilio), off until a provider is set.
+- Filling station logins with a one-page fill form, fuel card numbers on vehicles, tank level sensor readings with drop and gap alerts.
+- Tablet build on the PC passed with all of this (18 unit tests, APK about 54 MB); 56 server tests pass. Admin app changes are in ASSET_FUEL_WEB_ADMIN.
+
 ## 2026-12-09
 - Admin web app moved, with its git history, to its own repository [ASSET_FUEL_WEB_ADMIN](https://github.com/gimnakatugampala/ASSET_FUEL_WEB_ADMIN) (asked by the user). `admin-web/` is removed here. The server stays in this repository and both the tablets and the admin app use it. Later admin changes go in the new repository.
 - Tanks: one tablet serves every tank at its location, with tank buttons and tank QR labels, per-tank stock and slips. Pump meter readings at the start and end of the day, compared with the slips (new "Pump meter differs from slips" alert). Admin app: tank QR labels, pump meter switch, readings with pumped vs slips, litres given today per tank. 44 server tests pass.
@@ -40,5 +47,6 @@ Newest first. Branch: `claude/project-thread-kg8j22`.
 - In progress: new server in `server/assetfuel/` (config, database, tables, security, ledger rules, alert rules done; API, BC read link, email, labels, Excel next).
 
 ## Next
-1. Tablet: build on the PC, fix compile errors, try it on a tablet with the server and a printer.
-2. Pilot: install the server where it can reach BC, publish BC pages 15 and 38, enrol the pilot tablet.
+1. Try it on a Galaxy Tab A (2019) with the server and a printer; tune receipt reading with real station receipts.
+2. Pilot: install the server where it can reach BC, publish BC pages 15 and 38 (and 518 for POs), enrol the pilot tablet.
+3. When IT agrees: publish page 40 and switch on draft GIN/GRN lines. When a text provider is chosen: set TEXT_PROVIDER.

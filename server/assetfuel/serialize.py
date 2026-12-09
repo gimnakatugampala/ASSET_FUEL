@@ -8,7 +8,7 @@ from .models import Alert, Asset, BcEntry, CorrectionRequest, Location, Movement
 def asset(a: Asset) -> dict:
     return {"id": a.id, "code": a.code, "kind": a.kind, "plate": a.plate, "plate_digits": a.plate_digits,
             "asset_type": a.asset_type, "ownership": a.ownership, "rental_supplier": a.rental_supplier,
-            "tank_ml": a.tank_ml, "home_location_code": a.home_location_code, "active": a.active,
+            "tank_ml": a.tank_ml, "home_location_code": a.home_location_code, "fuel_card_no": a.fuel_card_no, "active": a.active,
             "label_printed_at": dt_to_ms(a.label_printed_at), "label_printed_by": a.label_printed_by}
 
 
@@ -33,7 +33,7 @@ def store(s: Store, stock_ml: int | None = None) -> dict:
 def user(u: User) -> dict:
     return {"id": u.id, "name": u.name, "username": u.username, "email": u.email, "role": u.role,
             "store_id": u.store_id, "active": u.active, "has_pin": bool(u.pin_hash),
-            "notify_email": u.notify_email, "last_seen_at": dt_to_ms(u.last_seen_at)}
+            "notify_email": u.notify_email, "station_id": u.station_id, "phone": u.phone, "notify_text": u.notify_text, "last_seen_at": dt_to_ms(u.last_seen_at)}
 
 
 def storekeeper_for_tablet(u: User) -> dict:
@@ -61,7 +61,8 @@ def movement(m: Movement, names: dict[str, str] | None = None) -> dict:
         "signatures": [r for r in (m.signed_roles or "").split(",") if r],
         "amount_cents": m.amount_cents, "receipt_date": m.receipt_date, "receipt_plate": m.receipt_plate,
         "read_litres_ml": m.read_litres_ml, "read_reference": m.read_reference, "read_amount_cents": m.read_amount_cents,
-        "no_photo_reason": m.no_photo_reason, "photo_fingerprint": m.photo_fingerprint, "purchase_id": m.purchase_id,
+        "no_photo_reason": m.no_photo_reason, "photo_fingerprint": m.photo_fingerprint, "purchase_id": m.purchase_id, "work_site_code": m.work_site_code,
+        "evidence_reviewed_at": dt_to_ms(m.evidence_reviewed_at) if m.evidence_reviewed_at else None,
         "dest_store_id": m.dest_store_id, "dest_store_code": m.dest_store.code if m.dest_store else None,
     }
 
@@ -116,3 +117,25 @@ def barrel_event(e, names: dict[str, str] | None = None) -> dict:
             "state": e.state, "recorded_by": e.recorded_by, "recorded_by_name": names.get(e.recorded_by or "", None),
             "occurred_at": dt_to_ms(e.occurred_at), "decided_at": dt_to_ms(e.decided_at) if e.decided_at else None,
             "decision_note": e.decision_note}
+
+
+def evidence(e, names: dict[str, str] | None = None) -> dict:
+    names = names or {}
+    return {"id": e.id, "movement_id": e.movement_id, "request_id": e.request_id, "note": e.note,
+            "read_litres_ml": e.read_litres_ml, "read_reference": e.read_reference, "read_amount_cents": e.read_amount_cents,
+            "ocr_text": e.ocr_text, "photo_fingerprint": e.photo_fingerprint, "has_photo": bool(e.path),
+            "recorded_by": e.recorded_by, "recorded_by_name": names.get(e.recorded_by or "", None),
+            "occurred_at": dt_to_ms(e.occurred_at), "received_at": dt_to_ms(e.received_at)}
+
+
+def evidence_request(r) -> dict:
+    return {"id": r.id, "movement_id": r.movement_id, "slip_no": r.movement.slip_no if r.movement else None,
+            "note": r.note, "status": r.status, "requested_at": dt_to_ms(r.requested_at),
+            "done_at": dt_to_ms(r.done_at) if r.done_at else None}
+
+
+def expected_delivery(d) -> dict:
+    return {"id": d.id, "document_no": d.document_no, "line_no": d.line_no, "vendor": d.vendor,
+            "location_code": d.location_code, "store_id": d.store_id, "outstanding_ml": d.outstanding_ml,
+            "expected_date": d.expected_date, "status": d.status, "movement_id": d.movement_id,
+            "fetched_at": dt_to_ms(d.fetched_at) if d.fetched_at else None}

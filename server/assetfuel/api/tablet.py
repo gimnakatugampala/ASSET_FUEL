@@ -13,12 +13,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import alerts, serialize
+from .. import alerts, bc, serialize
 from ..config import settings
 from ..db import get_db
 from ..deps import current_device
 from ..ledger import (all_settings, audit, content_hash, ms_to_dt, next_revision, store_stock_ml, touch)
-from ..models import (BARREL_STATUSES, Asset, Barrel, BarrelEvent, CorrectionRequest, Device, EnrollCode, Location, MeterReading, Movement, Photo, Reprint,
+from ..models import (BARREL_STATUSES, Asset, Barrel, BarrelEvent, CorrectionRequest, Evidence, EvidenceRequest, Device, ExpectedDelivery, EnrollCode, Location, MeterReading, Movement, Photo, Reprint,
                       Signature, Station, StockCount, Store, User)
 from ..security import new_device_token, token_hash
 
@@ -75,6 +75,7 @@ class MovementIn(BaseModel):
     dest_store_id: str | None = None  # purchase or transfer: the store the fuel goes to
     purchase_id: str | None = None  # receipt: the purchase or transfer in transit that arrived
     store_id: str | None = None  # the tank it was issued from or received into (default: the tablet's own tank)
+    work_site_code: str | None = None  # issue or outside fill: the site the vehicle or machine works at
 
 
 class CountIn(BaseModel):
@@ -107,6 +108,20 @@ class BarrelEventIn(BaseModel):
     recorded_by: str | None = None
 
 
+class EvidenceIn(BaseModel):
+    id: str
+    movement_id: str
+    request_id: str | None = None
+    note: str = Field(default="", max_length=250)
+    read_litres_ml: int | None = Field(default=None, ge=0, le=100_000_000)
+    read_reference: str = Field(default="", max_length=80)
+    read_amount_cents: int | None = Field(default=None, ge=0, le=100_000_000_00)
+    ocr_text: str = Field(default="", max_length=4000)
+    photo_fingerprint: str = Field(default="", max_length=16)
+    occurred_at: int
+    recorded_by: str | None = None
+
+
 class CorrectionIn(BaseModel):
     id: str
     movement_id: str
@@ -131,6 +146,7 @@ class SyncIn(BaseModel):
     reprints: list[ReprintIn] = Field(default_factory=list, max_length=200)
     meters: list[MeterIn] = Field(default_factory=list, max_length=50)
     barrel_events: list[BarrelEventIn] = Field(default_factory=list, max_length=200)
+    evidence: list[EvidenceIn] = Field(default_factory=list, max_length=50)
 
 
 class Rejected(Exception):
@@ -239,6 +255,10 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
                  photo_fingerprint=data.photo_fingerprint.lower())
     if not FINGERPRINT.match(m.photo_fingerprint):
         raise Rejected("The photo fingerprint could not be read")
+    if data.work_site_code:
+        if db.get(Location, data.work_site_code.upper()) is None:
+            raise Rejected("Unknown work site")
+        m.work_site_code = data.work_site_code.upper()
     if data.kind == "receipt":
         m.store_delta_ml = data.litres_ml
         m.expected_ml = data.expected_ml
@@ -313,6 +333,7 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
         db.add(Signature(movement_id=m.id, role=role, png=png, sha256=hashlib.sha256(png).hexdigest()))
     db.flush()
     db.refresh(m)
+    bc.use_expected_delivery(db, m)
     alerts.check_movement(db, m)
     return m
 
@@ -438,6 +459,38 @@ def _accept_barrel_event(db: Session, device: Device, data: BarrelEventIn) -> No
                            "Approve or reject it from the barrel page.", e.id, barrel_id=barrel.id, store_id=barrel.store_id)
 
 
+def _own_movement(db: Session, device: Device, movement_id: str) -> Movement:
+    m = db.get(Movement, movement_id)
+    if m is None or (m.device_id != device.id and m.store_id not in {t.id for t in tanks(db, device)}):
+        raise Rejected("Upload the entry before adding a photo to it")
+    return m
+
+
+def _accept_evidence(db: Session, device: Device, data: EvidenceIn) -> None:
+    _check_id(data.id)
+    digest = content_hash(data.model_dump())
+    existing = db.get(Evidence, data.id)
+    if existing is not None:
+        if existing.content_hash != digest:
+            raise Rejected("This photo was already uploaded with different details")
+        return
+    m = _own_movement(db, device, data.movement_id)
+    fingerprint = data.photo_fingerprint.lower()
+    if not FINGERPRINT.match(fingerprint):
+        raise Rejected("The photo fingerprint could not be read")
+    user = _user(db, data.recorded_by, device.store)
+    db.add(Evidence(id=data.id, revision=next_revision(db), movement_id=m.id, request_id=data.request_id, note=data.note.strip(),
+                    read_litres_ml=data.read_litres_ml, read_reference=data.read_reference.strip(),
+                    read_amount_cents=data.read_amount_cents, ocr_text=data.ocr_text, photo_fingerprint=fingerprint,
+                    recorded_by=user.id if user else None, device_id=device.id, occurred_at=ms_to_dt(data.occurred_at),
+                    content_hash=digest))
+    # Any open request for a photo of this entry is answered.
+    for r in db.scalars(select(EvidenceRequest).where(EvidenceRequest.movement_id == m.id, EvidenceRequest.status == "open")):
+        r.status, r.done_at, r.revision = "done", datetime.now(timezone.utc), next_revision(db)
+    db.flush()
+    alerts.check_evidence_fingerprint(db, m, fingerprint)
+
+
 def _apply(db: Session, fn, device: Device, item, accepted: list, rejected: list) -> None:
     savepoint = db.begin_nested()
     try:
@@ -465,6 +518,8 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         _apply(db, _accept_meter, device, item, accepted, rejected)
     for item in sorted(body.barrel_events, key=lambda x: x.occurred_at):
         _apply(db, _accept_barrel_event, device, item, accepted, rejected)
+    for item in body.evidence:
+        _apply(db, _accept_evidence, device, item, accepted, rejected)
     db.commit()
 
     cursor = body.cursor
@@ -485,8 +540,12 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
     meters = db.scalars(select(MeterReading).where(MeterReading.revision > cursor, MeterReading.store_id.in_(tank_ids))
                         .order_by(MeterReading.occurred_at)).all()
     barrels = db.scalars(select(Barrel).where(Barrel.revision > cursor, Barrel.store_id.in_(tank_ids))).all()
+    deliveries = db.scalars(select(ExpectedDelivery).where(ExpectedDelivery.revision > cursor,
+                                                           ExpectedDelivery.store_id.in_(tank_ids))).all()
+    asks = db.scalars(select(EvidenceRequest).join(Movement, EvidenceRequest.movement_id == Movement.id).where(
+        EvidenceRequest.revision > cursor, or_(Movement.store_id.in_(tank_ids), Movement.device_id == device.id))).all()
     revisions = [cursor] + [r.revision for group in (assets, locations, stations, keepers, movements, counts, corrections, meters,
-                                                     barrels) for r in group]
+                                                     barrels, asks, deliveries) for r in group]
     more = len(movements) == 500
     new_cursor = max(revisions) if not more else movements[-1].revision
     names = {u.id: u.name for u in db.scalars(select(User).where(User.role == "storekeeper"))}
@@ -499,6 +558,8 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         "tanks": [serialize.store(t, store_stock_ml(db, t.id)) for t in tank_list],
         "meters": [serialize.meter(r) for r in meters],
         "barrels": [serialize.barrel(b) for b in barrels],
+        "evidence_requests": [serialize.evidence_request(r) for r in asks],
+        "expected_deliveries": [serialize.expected_delivery(d) for d in deliveries],
         "assets": [serialize.asset(a) for a in assets],
         "locations": [serialize.location(l) for l in locations],
         "stations": [serialize.station(s) for s in stations],
@@ -537,6 +598,28 @@ async def upload_photo(movement_id: str, request: Request, device: Device = Depe
     alerts.check_photo_copy(db, movement, digest)
     movement.has_photo = True
     movement.revision = next_revision(db)
+    db.commit()
+    return {"saved": True}
+
+
+@router.put("/evidence/{evidence_id}/photo")
+async def upload_evidence_photo(evidence_id: str, request: Request, device: Device = Depends(current_device),
+                                db: Session = Depends(get_db)):
+    """The photo of an evidence item, after the item itself was accepted. The first upload is kept."""
+    e = db.get(Evidence, evidence_id)
+    if e is None or e.device_id != device.id:
+        raise HTTPException(404, "Upload the evidence before its photo")
+    body = await request.body()
+    if not 0 < len(body) <= MAX_PHOTO or not body.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(400, "Expected a JPEG photo up to 4 MB")
+    if e.path:
+        return {"saved": True}
+    folder = Path(settings.photo_dir) / f"{e.occurred_at:%Y}" / f"{e.occurred_at:%m}"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"ev-{e.id}.jpg"
+    path.write_bytes(body)
+    e.path, e.sha256, e.size = str(path), hashlib.sha256(body).hexdigest(), len(body)
+    alerts.check_photo_copy(db, e.movement, e.sha256)
     db.commit()
     return {"saved": True}
 

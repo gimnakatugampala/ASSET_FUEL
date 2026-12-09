@@ -138,7 +138,7 @@ class Tablet private constructor(context: Context) {
         .put("id", id).put("kind", kind).put("slip_no", slip).put("occurred_at", time).put("litres_ml", litresMl)
         .put("recorded_by", keeper?.id)
 
-    fun giveToAsset(asset: Asset, litresMl: Long, reading: String, scanMethod: String, signoff: Signoff): Movement {
+    fun giveToAsset(asset: Asset, litresMl: Long, reading: String, scanMethod: String, signoff: Signoff, workSite: String? = null): Movement {
         val t = currentTank()
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue", t)
         val draft = Movement(id, "issue", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, null, null,
@@ -146,7 +146,7 @@ class Tablet private constructor(context: Context) {
             "pending", false, 1, null, null, false, storeId = t.id)
         val m = saveSigned(draft, signoff, base("issue", id, slip, litresMl, time).put("dest_type", "asset").put("asset_id", asset.id)
             .put("store_id", t.id)
-            .put("reading", reading.trim()).put("scan_method", scanMethod))
+            .put("reading", reading.trim()).put("scan_method", scanMethod).put("work_site_code", workSite ?: JSONObject.NULL))
         changed()
         return m
     }
@@ -375,7 +375,7 @@ class Tablet private constructor(context: Context) {
             val items = db.outboxItems(200)
             val body = JSONObject().put("cursor", db.getLong("cursor"))
             val groups = mapOf("movement" to "movements", "count" to "counts", "correction" to "corrections", "reprint" to "reprints",
-                "meter" to "meters", "barrel_event" to "barrel_events")
+                "meter" to "meters", "barrel_event" to "barrel_events", "evidence" to "evidence")
             for ((type, key) in groups) {
                 val list = JSONArray()
                 items.filter { it.first == type }.take(if (type == "movement" || type == "reprint") 200 else 50).forEach { list.put(it.second) }
@@ -411,6 +411,34 @@ class Tablet private constructor(context: Context) {
                 if (e.status in 400..499 && e.status != 401) db.markPhotoUploaded(m.id) else throw e
             }
         }
+        uploadEvidencePhotos(api)
+    }
+
+    private fun uploadEvidencePhotos(api: ServerApi) {
+        for ((id, path) in db.evidencePhotosToUpload()) {
+            val file = path?.let { File(it) }
+            if (file == null || !file.exists()) { db.markEvidencePhotoUploaded(id); continue }
+            try {
+                api.putJpeg("/evidence/$id/photo", file.readBytes())
+                db.markEvidencePhotoUploaded(id)
+            } catch (e: ServerError) {
+                if (e.status in 400..499 && e.status != 401) db.markEvidencePhotoUploaded(id) else throw e
+            }
+        }
+    }
+
+    /**
+     * A photo added to a saved slip: a clearer receipt, the receipt that was missing, or proof the admin asked for.
+     * The slip, its first photo and its litres never change.
+     */
+    fun addEvidence(m: Movement, photo: File, fingerprint: String, read: Evidence, note: String) {
+        val id = Fuel.newId(); val time = now()
+        db.saveEvidence(id, m.id, photo.path, note.trim(), time, JSONObject().put("id", id).put("movement_id", m.id)
+            .put("note", note.trim()).put("read_litres_ml", read.readLitresMl ?: JSONObject.NULL)
+            .put("read_reference", read.readReference).put("read_amount_cents", read.readAmountCents ?: JSONObject.NULL)
+            .put("ocr_text", read.ocrText.take(4000)).put("photo_fingerprint", fingerprint)
+            .put("occurred_at", time).put("recorded_by", keeper?.id))
+        changed()
     }
 
     /** Fuel history of one asset from the server (all stores), or this tablet's own records when offline. */

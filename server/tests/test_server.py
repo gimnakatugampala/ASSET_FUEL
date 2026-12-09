@@ -403,6 +403,74 @@ def test_unposted_slip_alert_and_manual_link(client, setup, admin, monkeypatch):
     assert alerts(client, admin, "slip_unposted") == []
 
 
+class FakeBcWrite:
+    def __init__(self, lines=(), journal=()):
+        self.lines, self.journal, self.posted = list(lines), list(journal), []
+
+    def get_all(self, service, params):
+        return self.lines if service == "AF_PurchaseLines" else self.journal
+
+    def post(self, service, body):
+        self.posted.append(body)
+        self.journal.append(body)
+        return body
+
+
+def po_line(doc, line, litres, location="KDW-FUEL1", date_="2026-12-10"):
+    return {"Document_Type": "Order", "Document_No": doc, "Line_No": line, "Type": "Item", "No": "800052",
+            "Buy_from_Vendor_No": "V-CPC", "Location_Code": location, "Outstanding_Quantity": litres,
+            "Expected_Receipt_Date": date_}
+
+
+def test_bc_open_purchase_orders_reach_the_tablet_and_close(client, setup, admin, monkeypatch):
+    monkeypatch.setattr(bc.settings, "bc_odata_base", "https://bc.example/x")
+    monkeypatch.setattr(bc.settings, "bc_purchase_lines_service", "AF_PurchaseLines")
+    fake = FakeBcWrite([po_line("PO-2001", 10000, 6600), po_line("PO-2002", 10000, 3300, location="CRSH01")])
+    with session() as db:
+        assert bc.sync_purchase_lines(db, fake) == 2
+    pos = sync(client, setup)["expected_deliveries"]
+    assert [(p["document_no"], p["outstanding_ml"]) for p in pos] == [("PO-2001", 6_600_000)]  # only this store's
+    receipt = {"id": uid(), "kind": "receipt", "slip_no": "GRN-KDW-A00002", "occurred_at": at(1),
+               "litres_ml": 6_500_000, "reference": "po-2001", "recorded_by": setup["keeper"]["id"]}
+    out = sync(client, setup, movements=[receipt], cursor=0)
+    assert out["accepted"] == [receipt["id"]]
+    po = next(p for p in out["expected_deliveries"] if p["document_no"] == "PO-2001")
+    assert po["status"] == "received" and po["movement_id"] == receipt["id"]
+    with session() as db:
+        assert db.get(Movement, receipt["id"]).expected_ml == 6_600_000  # filled from the PO: short delivery shows
+    # BC posts the receipt: the line leaves the open list and closes here
+    fake.lines = [po_line("PO-2002", 10000, 3300, location="CRSH01")]
+    with session() as db:
+        bc.sync_purchase_lines(db, fake)
+    erp = client.get("/api/v1/admin/erp", headers=admin).json()
+    assert [d["document_no"] for d in erp["expected_deliveries"]] == ["PO-2002"]
+    assert erp["status"]["purchase_orders"] is True and erp["status"]["drafts"] is False
+
+
+def test_bc_draft_lines_are_written_once_and_only_when_switched_on(client, setup, admin, monkeypatch):
+    monkeypatch.setattr(bc.settings, "bc_odata_base", "https://bc.example/x")
+    gin = issue(setup, 120, slip="GIN-KDW-A00031")
+    site = issue(setup, 60, asset="site", hours_ago=2)
+    sync(client, setup, movements=[gin, site])
+    fake = FakeBcWrite(journal=[{"Document_No": "GIN-OLD", "Line_No": 30000, "Journal_Template_Name": "ITEM",
+                                 "Journal_Batch_Name": "ASSETFUEL"}])
+    with session() as db:
+        monkeypatch.setattr(bc, "BcClient", lambda: fake)
+        monkeypatch.setattr(bc, "sync_locations", lambda db, c: 0)
+        monkeypatch.setattr(bc, "sync_ledger", lambda db, c: 0)
+        assert "drafts" not in bc.run_sync(db)  # switched off: nothing written
+        assert fake.posted == []
+        monkeypatch.setattr(bc.settings, "bc_draft_service", "AF_ItemJournal")
+        assert bc.run_sync(db)["drafts"] == {"written": 2, "failed": 0}
+        assert bc.run_sync(db)["drafts"] == {"written": 0, "failed": 0}  # never twice
+    first = next(b for b in fake.posted if b["Document_No"] == "GIN-KDW-A00031")
+    assert first["Entry_Type"] == "Negative Adjmt." and first["Quantity"] == 120 and first["Line_No"] == 50000  # after the older site slip (40000)
+    assert first["Location_Code"] == "KDW-FUEL1" and first["Item_No"] == "800052"
+    erp = client.get("/api/v1/admin/erp", headers=admin).json()
+    assert {w["bc_draft"]["status"] for w in erp["waiting"]} == {"written"}
+    assert erp["status"]["drafts_written"] == 2
+
+
 def test_bc_switched_off_reports_clearly(client, setup, admin):
     r = client.post("/api/v1/admin/erp/sync", headers=admin).json()
     assert r["ok"] is False and "switched off" in r["error"]
@@ -642,3 +710,183 @@ def test_barrel_register_status_and_loss_approval(client, setup, admin):
     listed = {b["code"]: b for b in client.get(f"/api/v1/admin/barrels?store_id={store_id}", headers=admin).json()}
     assert listed["AF-B-000001"]["status"] == "at_site" and listed["AF-B-000001"]["site_code"] == "VIC01"
     assert "already lost" in sync(client, setup, barrel_events=[ev(b2, "empty")])["rejected"][0]["reason"]
+
+
+# ---------------------------------------------------------------- evidence history
+
+def test_photo_added_later_keeps_the_original(client, setup, admin):
+    entry = outside(setup, 48, "88231", no_photo_reason="Tablet camera not working")
+    sync(client, setup, movements=[entry])
+    assert len(_alerts(client, admin, "no_photo")) == 1
+    ask = client.post(f"/api/v1/admin/movements/{entry['id']}/evidence-requests", headers=admin, json={"note": "Send the receipt photo"})
+    assert ask.status_code == 200
+    seen = sync(client, setup)
+    assert [r["status"] for r in seen["evidence_requests"]] == ["open"]
+    ev = {"id": uid(), "movement_id": entry["id"], "note": "Receipt found", "read_litres_ml": 48_000, "read_reference": "88231",
+          "photo_fingerprint": "0f0f0f0f0f0f0f0f", "occurred_at": at(0), "recorded_by": setup["keeper"]["id"]}
+    out = sync(client, setup, evidence=[ev], cursor=seen["cursor"])
+    assert out["accepted"] == [ev["id"]] and out["evidence_requests"][0]["status"] == "done"
+    jpeg = b"\xff\xd8\xff\xe0" + b"later" * 50
+    assert client.put(f"/api/v1/tablet/evidence/{ev['id']}/photo", headers=setup["tablet"], content=jpeg).status_code == 200
+    history = client.get(f"/api/v1/admin/movements/{entry['id']}/evidence", headers=admin).json()
+    assert history["original"]["has_photo"] is False and history["original"]["no_photo_reason"]
+    assert history["items"][0]["has_photo"] and history["items"][0]["recorded_by_name"] == "Sunil"
+    assert client.get(f"/api/v1/admin/evidence/{ev['id']}/photo", headers=admin).content == jpeg
+    # Reviewing closes the evidence alerts but never changes litres.
+    r = client.post(f"/api/v1/admin/movements/{entry['id']}/evidence-reviewed", headers=admin, json={"note": "Photo matches"})
+    assert r.status_code == 200 and _alerts(client, admin, "no_photo") == []
+    detail = client.get(f"/api/v1/admin/movements/{entry['id']}", headers=admin).json()["movement"]
+    assert detail["litres_ml"] == 48_000 and detail["evidence_reviewed_at"]
+    # The same photo file on another entry is flagged.
+    other = outside(setup, 20, "99001")
+    sync(client, setup, movements=[other])
+    client.put(f"/api/v1/tablet/movements/{other['id']}/photo", headers=setup["tablet"], content=jpeg)
+    assert any("99001" in a["detail"] or other["slip_no"] in a["title"] for a in _alerts(client, admin, "photo_reused"))
+
+
+# ---------------------------------------------------------------- reports
+
+def test_reports_by_ownership_supplier_work_site_and_efficiency(client, setup, admin):
+    day = date.today() - timedelta(days=1)
+    fills = [issue(setup, 50, hours_ago=30 - i * 7, reading=str(10_000 + i * 200), work_site_code="VIC01") for i in range(4)]
+    fills.append(issue(setup, 80, asset="digger", hours_ago=2, reading="1500"))
+    sync(client, setup, movements=fills)
+    q = f"start={(day - timedelta(days=2)).isoformat()}&end={date.today().isoformat()}"
+    own = {i["key"]: i for i in client.get(f"/api/v1/admin/reports/consumption?{q}&group=ownership", headers=admin).json()["items"]}
+    assert own["company"]["from_stores_ml"] == 200_000 and own["rented"]["from_stores_ml"] == 80_000
+    sup = client.get(f"/api/v1/admin/reports/consumption?{q}&group=supplier", headers=admin).json()["items"]
+    assert sup[0]["label"] == "Hire Co"
+    work = {i["key"]: i for i in client.get(f"/api/v1/admin/reports/consumption?{q}&group=work_site", headers=admin).json()["items"]}
+    assert work["VIC01"]["from_stores_ml"] == 200_000 and work["(not given)"]["from_stores_ml"] == 80_000
+    eff = {i["plate"]: i for i in client.get(f"/api/v1/admin/reports/efficiency?{q}", headers=admin).json()["items"]}
+    lorry = eff["LN-3374"]
+    assert lorry["status"] == "ok" and lorry["value"] == 4.0  # 600 km on the 150 L after the first reading
+    assert eff[next(p for p in eff if p != "LN-3374")]["status"] == "insufficient"
+
+
+# ---------------------------------------------------------------- station statement
+
+def test_station_statement_matches_receipts(client, setup, admin):
+    a = outside(setup, 48, "88231")
+    b = outside(setup, 30, "88240")
+    c = outside(setup, 25, "88250")  # recorded, but the station did not bill it
+    sync(client, setup, movements=[a, b, c])
+    day = (date.today() - timedelta(days=1)).strftime("%d/%m/%Y")
+    csv_text = ("Ceypetco Kadawatha statement\n"
+                "Date,Bill No,Vehicle No,Qty (L),Amount\n"
+                f"{day},88231,LN-3374,48.00,\"17,280.00\"\n"
+                f"{day},88240,LN-3374,35.00,12600\n"
+                f"{day},88299,WP-1234,60,21600\n")
+    start = (date.today() - timedelta(days=2)).isoformat()
+    r = client.post(f"/api/v1/admin/stations/{setup['station']['id']}/statement?start={start}&end={date.today().isoformat()}",
+                    headers=admin, files={"file": ("statement.csv", csv_text.encode(), "text/csv")})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["lines"] == 3 and len(out["matched"]) == 2
+    assert [m["difference_ml"] for m in out["matched"]] == [0, 5000]
+    assert out["not_recorded"][0]["receipt"] == "88299" and out["not_on_statement"][0]["reference"] == "88250"
+    assert len(_alerts(client, admin, "statement_unrecorded")) == 1 and len(_alerts(client, admin, "statement_mismatch")) == 1
+
+
+# ---------------------------------------------------------------- SMS / WhatsApp
+
+class FakeTexts:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, to, text):
+        self.sent.append((to, text))
+
+
+def test_alert_texts_go_once_to_admins_who_asked(client, setup, admin, monkeypatch):
+    from assetfuel import texts
+    me = client.get("/api/v1/auth/me", headers=admin).json()
+    assert client.patch(f"/api/v1/admin/users/{me['id']}", headers=admin, json={"phone": "+94 77 123 4567"}).status_code == 200
+    assert client.patch(f"/api/v1/admin/users/{me['id']}", headers=admin, json={"phone": "call me"}).status_code == 422
+    sync(client, setup, movements=[issue(setup, 350)])  # more than the 300 L tank: high alert
+    fake = FakeTexts()
+    with session() as db:
+        assert texts.send_alert_texts(db, fake) == 0  # nobody asked for texts yet
+    client.patch(f"/api/v1/admin/users/{me['id']}", headers=admin, json={"notify_text": True})
+    sync(client, setup, movements=[issue(setup, 340, hours_ago=1, asset="digger"), issue(setup, 900, asset="digger")])
+    with session() as db:
+        assert texts.send_alert_texts(db, fake) == 1
+        assert texts.send_alert_texts(db, fake) == 0  # each alert is texted once
+    assert fake.sent[0][0] == "+94771234567" and fake.sent[0][1].startswith("Asset Fuel alert:")
+    with session() as db:
+        assert texts.provider() is None  # switched off until a provider is set
+
+
+# ---------------------------------------------------------------- station logins, fuel cards, tank sensors
+
+def _station_login(client, setup, admin, name="ceypetco-kdw"):
+    r = client.post("/api/v1/admin/users", headers=admin, json={
+        "name": "Kadawatha pump", "role": "station", "username": name, "password": "pump-password-1",
+        "station_id": setup["station"]["id"]})
+    assert r.status_code == 200, r.text
+    return login(client, name, "pump-password-1")
+
+
+def test_station_login_confirms_fills_and_mismatches_alert(client, setup, admin, monkeypatch):
+    pump = _station_login(client, setup, admin)
+    assert client.get("/api/v1/admin/dashboard", headers=pump).status_code == 401  # never the admin app
+    assert client.get("/api/v1/auth/me", headers=pump).json()["role"] == "station"
+    client.patch(f"/api/v1/admin/assets/{setup['lorry']['id']}", headers=admin, json={"fuel_card_no": "7001-2233"})
+    other = client.patch(f"/api/v1/admin/assets/{setup['digger']['id']}", headers=admin, json={"fuel_card_no": "70012233"})
+    assert other.status_code == 400  # one card, one vehicle
+    found = client.get("/api/v1/station/vehicles?q=70012233", headers=pump).json()
+    assert [v["id"] for v in found] == [setup["lorry"]["id"]]
+    # 1) station first, slip later: matched
+    a = client.post("/api/v1/station/fills", headers=pump, json={"card_no": "7001 2233", "litres_ml": 40_000, "reference": "R-100"})
+    assert a.status_code == 200 and a.json()["status"] == "open"
+    sync(client, setup, movements=[outside(setup, 40, "r-100")])
+    fills = {f["reference"]: f for f in client.get("/api/v1/station/home", headers=pump).json()["fills"]}
+    assert fills["R-100"]["status"] == "matched"
+    assert client.post("/api/v1/station/fills", headers=pump, json={"card_no": "70012233", "litres_ml": 5_000,
+                                                                    "reference": "r-100"}).status_code == 400  # receipt used
+    assert client.post("/api/v1/station/fills", headers=pump, json={"card_no": "9999", "litres_ml": 5_000,
+                                                                    "reference": "R-1"}).status_code == 400  # unknown card
+    # 2) slip first with other litres: station's word differs -> high alert
+    sync(client, setup, movements=[outside(setup, 60, "R-101")])
+    b = client.post("/api/v1/station/fills", headers=pump, json={"asset_id": setup["lorry"]["id"], "litres_ml": 45_000, "reference": "R-101"})
+    assert b.json()["status"] == "differs"
+    assert alerts(client, admin, "station_fill_differs")[0]["severity"] == "high"
+    # 3) station fill with no slip: alert after a day
+    client.post("/api/v1/station/fills", headers=pump, json={"asset_id": setup["digger"]["id"], "litres_ml": 80_000, "reference": "R-102"})
+    from datetime import datetime, timezone
+    from assetfuel import alerts as rules
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc) + timedelta(hours=25))
+        db.commit()
+    unrecorded = alerts(client, admin, "station_fill_unrecorded")
+    assert len(unrecorded) == 1 and "PC200" in unrecorded[0]["title"]
+    listed = client.get("/api/v1/admin/station-fills", headers=admin).json()
+    assert sorted(f["status"] for f in listed) == ["differs", "matched", "open"]
+
+
+def test_tank_sensor_drop_and_stock_gap(client, setup, admin):
+    from datetime import datetime, timezone
+    from assetfuel import alerts as rules
+    store_id = setup["store"]["id"]
+    assert client.post("/api/v1/sensor/readings", json={"level_litres": 1}).status_code == 401
+    key = client.post(f"/api/v1/admin/stores/{store_id}/sensor-key", headers=admin).json()["key"]
+    sensor = {"Authorization": f"Bearer {key}"}
+    sync(client, setup, movements=[issue(setup, 100, hours_ago=4)])  # stock 1,000 -> 900
+    r = client.post("/api/v1/sensor/readings", headers=sensor, json={"readings": [
+        {"level_litres": 1000, "occurred_at": at(5)},      # before the slip: matches
+        {"level_litres": 900, "occurred_at": at(3.5)},     # the 100 L slip explains the drop
+        {"level_litres": 700, "occurred_at": at(3)},       # 200 L gone, no slip
+    ]})
+    assert r.json()["saved"] == 3
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc))
+        db.commit()
+    drops = alerts(client, admin, "sensor_drop")
+    assert len(drops) == 1 and drops[0]["severity"] == "high" and "200" in drops[0]["title"]
+    assert alerts(client, admin, "sensor_stock")  # 700 L in the tank, 900 L recorded
+    stores = client.get("/api/v1/admin/stores", headers=admin).json()
+    assert stores[0]["has_sensor"] and stores[0]["last_sensor"]["level_ml"] == 700_000
+    detail = client.get(f"/api/v1/admin/stores/{store_id}/sensor", headers=admin).json()
+    assert detail["readings"][0]["recorded_ml"] == 900_000
+    client.post(f"/api/v1/admin/stores/{store_id}/sensor-key", headers=admin)  # new key: the old one stops
+    assert client.post("/api/v1/sensor/readings", headers=sensor, json={"level_litres": 1}).status_code == 401

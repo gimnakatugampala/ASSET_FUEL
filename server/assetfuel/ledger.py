@@ -30,6 +30,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "transit_hours": "24",
     "meter_gap_litres": "5",
     "count_days": "7",
+    "sensor_gap_litres": "30",  # tank level sensor vs slips
+    "station_fill_hours": "24",  # a station-confirmed fill with no slip after this raises an alert
     "slip_company_name": "ASSET ENGINEERING (PRIVATE) LIMITED",
     "slip_company_address": "No.34, Ward Place, Colombo 07, Sri Lanka.",
 }

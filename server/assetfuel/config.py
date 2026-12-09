@@ -47,6 +47,14 @@ class Settings:
     bc_go_live: date | None = field(default_factory=lambda: _env_date("BC_GO_LIVE"))
     bc_ca_bundle: str = field(default_factory=lambda: _env("BC_CA_BUNDLE"))
     bc_sync_minutes: int = field(default_factory=lambda: int(_env("BC_SYNC_MINUTES", "15")))
+    # Open purchase order lines (page 518 Purchase Lines). Empty = not read.
+    bc_purchase_lines_service: str = field(default_factory=lambda: _env("BC_PURCHASE_LINES_SERVICE"))
+    # Draft journal lines written to BC for the office to check and post (page 40 Item Journal).
+    # Empty = nothing is ever written. Turn on only after IT agrees the journal, batch and fields.
+    bc_draft_service: str = field(default_factory=lambda: _env("BC_DRAFT_SERVICE"))
+    bc_draft_template: str = field(default_factory=lambda: _env("BC_DRAFT_TEMPLATE", "ITEM"))
+    bc_draft_batch: str = field(default_factory=lambda: _env("BC_DRAFT_BATCH", "ASSETFUEL"))
+    bc_draft_kinds: list[str] = field(default_factory=lambda: _env_list("BC_DRAFT_KINDS") or ["issue", "receipt"])
 
     # Email alerts. Leave the host empty to switch email off.
     smtp_host: str = field(default_factory=lambda: _env("SMTP_HOST"))
@@ -56,9 +64,32 @@ class Settings:
     smtp_sender: str = field(default_factory=lambda: _env("SMTP_SENDER"))
     digest_hour: int = field(default_factory=lambda: int(_env("ASSET_FUEL_DIGEST_HOUR", "18")))
 
+    # SMS / WhatsApp alerts. Empty provider = no texts are sent.
+    #   webhook: POST {"to", "text", "channel"} as JSON to TEXT_WEBHOOK_URL (any local SMS gateway or a small relay)
+    #   twilio:  Twilio Messages API (TEXT_CHANNEL=whatsapp sends through WhatsApp)
+    text_provider: str = field(default_factory=lambda: _env("TEXT_PROVIDER").lower())
+    text_channel: str = field(default_factory=lambda: _env("TEXT_CHANNEL", "sms").lower())  # sms | whatsapp
+    text_webhook_url: str = field(default_factory=lambda: _env("TEXT_WEBHOOK_URL"))
+    text_webhook_token: str = field(default_factory=lambda: _env("TEXT_WEBHOOK_TOKEN"))
+    twilio_account_sid: str = field(default_factory=lambda: _env("TWILIO_ACCOUNT_SID"))
+    twilio_auth_token: str = field(default_factory=lambda: _env("TWILIO_AUTH_TOKEN"))
+    twilio_from: str = field(default_factory=lambda: _env("TWILIO_FROM"))
+
     @property
     def bc_enabled(self) -> bool:
         return bool(self.bc_odata_base)
+
+    @property
+    def bc_po_enabled(self) -> bool:
+        return self.bc_enabled and bool(self.bc_purchase_lines_service)
+
+    @property
+    def bc_drafts_enabled(self) -> bool:
+        return self.bc_enabled and bool(self.bc_draft_service)
+
+    @property
+    def text_enabled(self) -> bool:
+        return self.text_provider in ("webhook", "twilio")
 
     @property
     def email_enabled(self) -> bool:

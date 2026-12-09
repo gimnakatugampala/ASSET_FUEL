@@ -5,6 +5,7 @@ can approve, change setup, change settings or resolve alerts.
 """
 from __future__ import annotations
 
+import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -15,14 +16,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import alerts, bc, excel, health, labels, serialize
+from .. import alerts, bc, excel, health, labels, serialize, statement
 from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
 from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
-                      next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
-from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
-                      MeterReading, Movement, Photo, Setting, Signature, Station, StockCount, Store, User)
+                      next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, setting_float, store_stock_ml, touch)
+from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, Evidence, EvidenceRequest, AuditLog, BcDraft, BcEntry, CorrectionRequest, Device, EnrollCode, ExpectedDelivery, JobState, Location,
+                      MeterReading, Movement, Photo, SensorReading, Setting, Signature, Station, StationFill, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -150,6 +151,63 @@ def movement_photo(movement_id: str, user: User = Depends(current_user), db: Ses
     return FileResponse(path, media_type=photo.mime, headers={"Cache-Control": "private, max-age=86400"})
 
 
+@router.get("/movements/{movement_id}/evidence")
+def evidence_history(movement_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Everything kept as proof for one entry, oldest first. Nothing in it is ever replaced."""
+    m = _get(db, Movement, movement_id, "Entry")
+    names = _names(db)
+    original = db.get(Photo, m.id)
+    items = db.scalars(select(Evidence).where(Evidence.movement_id == m.id).order_by(Evidence.occurred_at)).all()
+    asks = db.scalars(select(EvidenceRequest).where(EvidenceRequest.movement_id == m.id).order_by(EvidenceRequest.requested_at)).all()
+    return {
+        "original": {"has_photo": original is not None, "no_photo_reason": m.no_photo_reason, "read_litres_ml": m.read_litres_ml,
+                     "read_reference": m.read_reference, "read_amount_cents": m.read_amount_cents,
+                     "uploaded_at": serialize.dt_to_ms(original.uploaded_at) if original else None},
+        "items": [serialize.evidence(e, names) for e in items],
+        "requests": [{**serialize.evidence_request(r), "requested_by_name": names.get(r.requested_by or "")} for r in asks],
+        "reviewed_at": serialize.dt_to_ms(m.evidence_reviewed_at) if m.evidence_reviewed_at else None,
+        "reviewed_by_name": names.get(m.evidence_reviewed_by or ""),
+    }
+
+
+@router.get("/evidence/{evidence_id}/photo")
+def evidence_photo(evidence_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    e = _get(db, Evidence, evidence_id, "Photo")
+    if not e.path or not Path(e.path).is_file():
+        raise HTTPException(404, "The photo has not reached the server yet")
+    return FileResponse(e.path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+class EvidenceAskIn(BaseModel):
+    note: str = Field(min_length=2, max_length=250)
+
+
+@router.post("/movements/{movement_id}/evidence-requests")
+def ask_for_photo(movement_id: str, body: EvidenceAskIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Ask the storekeeper for a (clearer) photo. It shows on the store's tablet until a photo is added."""
+    m = _get(db, Movement, movement_id, "Entry")
+    if db.scalar(select(EvidenceRequest.id).where(EvidenceRequest.movement_id == m.id, EvidenceRequest.status == "open")):
+        raise HTTPException(400, "A photo was already asked for")
+    r = EvidenceRequest(movement_id=m.id, note=body.note.strip(), requested_by=user.id, revision=next_revision(db))
+    db.add(r)
+    audit(db, user.id, "evidence.requested", m.slip_no, body.note)
+    db.commit()
+    return serialize.evidence_request(r)
+
+
+@router.post("/movements/{movement_id}/evidence-reviewed")
+def mark_evidence_reviewed(movement_id: str, body: EvidenceAskIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """The admin checked the photos and values. Closes the "no photo" and "changed by hand" alerts of this entry.
+    Litres and stock are never changed by a review; that needs a correction."""
+    m = _get(db, Movement, movement_id, "Entry")
+    m.evidence_reviewed_by, m.evidence_reviewed_at = user.id, datetime.now(timezone.utc)
+    for rule in ("no_photo", "reading_changed"):
+        alerts.resolve_where(db, user.id, f"Evidence reviewed: {body.note}", rule=rule, movement_id=m.id)
+    audit(db, user.id, "evidence.reviewed", m.slip_no, body.note)
+    db.commit()
+    return {"reviewed_at": serialize.dt_to_ms(m.evidence_reviewed_at)}
+
+
 class ErpLinkIn(BaseModel):
     document_no: str = Field(default="", max_length=40)
     not_needed: bool = False
@@ -188,7 +246,12 @@ def _erp_status(db: Session) -> dict:
     pending = db.scalar(select(func.count()).select_from(Movement).where(
         Movement.kind.in_(("issue", "receipt")), Movement.erp_status == "pending")) or 0
     missing = db.scalar(select(func.count()).select_from(BcEntry).where(BcEntry.movement_id.is_(None))) or 0
+    drafted = db.scalar(select(func.count()).select_from(BcDraft).where(BcDraft.status == "written")) or 0
+    draft_failed = db.scalar(select(func.count()).select_from(BcDraft).where(BcDraft.status == "failed")) or 0
     return {"enabled": settings.bc_enabled, "go_live": settings.bc_go_live.isoformat() if settings.bc_go_live else None,
+            "purchase_orders": settings.bc_po_enabled, "drafts": settings.bc_drafts_enabled,
+            "drafts_written": drafted, "drafts_failed": draft_failed,
+            "draft_batch": f"{settings.bc_draft_template} / {settings.bc_draft_batch}" if settings.bc_drafts_enabled else "",
             "last_run_at": serialize.dt_to_ms(state.last_run_at) if state and state.last_run_at else None,
             "last_ok_at": serialize.dt_to_ms(state.last_ok_at) if state and state.last_ok_at else None,
             "last_error": state.last_error if state else "", "waiting": pending, "missing_in_app": missing}
@@ -202,7 +265,19 @@ def erp_overview(user: User = Depends(current_user), db: Session = Depends(get_d
     posted = db.scalars(select(Movement).where(Movement.erp_status == "posted")
                         .order_by(Movement.erp_posted_at.desc()).limit(100)).all()
     missing = db.scalars(select(BcEntry).where(BcEntry.movement_id.is_(None)).order_by(BcEntry.entry_no.desc()).limit(200)).all()
-    return {"status": _erp_status(db), "waiting": [serialize.movement(m, names) for m in waiting],
+    drafts = {d.movement_id: d for d in db.scalars(select(BcDraft).where(BcDraft.movement_id.in_([m.id for m in waiting])))}
+    deliveries = db.scalars(select(ExpectedDelivery).where(ExpectedDelivery.status != "closed")
+                            .order_by(ExpectedDelivery.expected_date, ExpectedDelivery.document_no)).all()
+    stores = {s.id: s.code for s in db.scalars(select(Store))}
+
+    def waiting_row(m):
+        row = serialize.movement(m, names)
+        d = drafts.get(m.id)
+        row["bc_draft"] = {"status": d.status, "line_no": d.line_no, "error": d.error} if d else None
+        return row
+    return {"status": _erp_status(db), "waiting": [waiting_row(m) for m in waiting],
+            "expected_deliveries": [{**serialize.expected_delivery(d), "store_code": stores.get(d.store_id or "")}
+                                    for d in deliveries],
             "posted": [serialize.movement(m, names) for m in posted], "missing_in_app": [serialize.bc_entry(e) for e in missing]}
 
 
@@ -243,6 +318,7 @@ class AssetIn(BaseModel):
     rental_supplier: str = Field(default="", max_length=120)
     tank_litres: float | None = Field(default=None, ge=0, le=20000)
     home_location_code: str | None = Field(default=None, max_length=20)
+    fuel_card_no: str | None = Field(default=None, max_length=30)
 
 
 class AssetPatch(BaseModel):
@@ -252,7 +328,21 @@ class AssetPatch(BaseModel):
     rental_supplier: str | None = Field(default=None, max_length=120)
     tank_litres: float | None = Field(default=None, ge=0, le=20000)
     home_location_code: str | None = Field(default=None, max_length=20)
+    fuel_card_no: str | None = Field(default=None, max_length=30)
     active: bool | None = None
+
+
+def _card(value: str | None) -> str | None:
+    return "".join(ch for ch in (value or "").upper() if ch.isalnum()) or None
+
+
+def _check_card(db: Session, card: str | None, asset_id: str | None = None) -> str | None:
+    card = _card(card)
+    if card:
+        other = db.scalar(select(Asset).where(Asset.fuel_card_no == card))
+        if other is not None and other.id != asset_id:
+            raise HTTPException(400, f"Fuel card {card} belongs to {other.plate}")
+    return card
 
 
 @router.get("/assets")
@@ -261,7 +351,8 @@ def list_assets(q: str | None = Query(default=None, max_length=40), kind: str | 
     query = select(Asset)
     if q:
         like = f"%{q.strip().upper()}%"
-        query = query.where(or_(Asset.plate.like(like), Asset.code.like(like), Asset.plate_digits.like(f"%{q.strip()}%")))
+        query = query.where(or_(Asset.plate.like(like), Asset.code.like(like), Asset.plate_digits.like(f"%{q.strip()}%"),
+                                Asset.fuel_card_no.like(f"%{_card(q) or '-'}%")))
     if kind:
         query = query.where(Asset.kind == kind)
     if active is not None:
@@ -287,7 +378,8 @@ def create_asset(body: AssetIn, user: User = Depends(admin_user), db: Session = 
     a = Asset(code=new_asset_code(db, body.kind), kind=body.kind, plate=plate, plate_digits=plate_digits(plate),
               asset_type=body.asset_type.strip() or body.kind.title(), ownership=body.ownership,
               rental_supplier=body.rental_supplier.strip() if body.ownership == "rented" else "",
-              tank_ml=_ml(body.tank_litres), home_location_code=(body.home_location_code or None))
+              tank_ml=_ml(body.tank_litres), home_location_code=(body.home_location_code or None),
+              fuel_card_no=_check_card(db, body.fuel_card_no))
     db.add(a)
     touch(db, a)
     audit(db, user.id, "asset.created", a.code, plate)
@@ -307,6 +399,8 @@ def update_asset(asset_id: str, body: AssetPatch, user: User = Depends(admin_use
             setattr(a, name, changes[name])
     if "tank_litres" in changes:
         a.tank_ml = _ml(body.tank_litres)
+    if "fuel_card_no" in changes:
+        a.fuel_card_no = _check_card(db, body.fuel_card_no, a.id)
     if a.ownership == "company":
         a.rental_supplier = ""
     touch(db, a)
@@ -332,6 +426,30 @@ async def import_assets(file: UploadFile = File(...), user: User = Depends(admin
         db.rollback()
         raise HTTPException(400, "This file could not be read. Save it again as .xlsx and retry.") from error
     audit(db, user.id, "asset.imported", name, f"{result['created']} new, {result['updated']} updated")
+    db.commit()
+    return result
+
+
+@router.post("/stations/{station_id}/statement")
+async def check_statement(station_id: str, start: date, end: date, file: UploadFile = File(...),
+                          user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Match a station's statement (Excel or CSV) with the receipts recorded in the app for those dates."""
+    station = _get(db, Station, station_id, "Station")
+    content = await file.read(MAX_IMPORT + 1)
+    if len(content) > MAX_IMPORT:
+        raise HTTPException(400, "The file is larger than 5 MB")
+    name = file.filename or "statement.xlsx"
+    if not name.lower().endswith((".xlsx", ".csv")):
+        raise HTTPException(400, "Upload an Excel (.xlsx) or CSV file")
+    try:
+        lines = statement.read_lines(name, content)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    except Exception as error:
+        raise HTTPException(400, "This file could not be read. Save it again as .xlsx and retry.") from error
+    result = statement.check(db, station, lines, start, end)
+    audit(db, user.id, "station.statement_checked", station.name,
+          f"{len(lines)} lines, {len(result['not_recorded'])} not recorded, {len(result['not_on_statement'])} not on statement")
     db.commit()
     return result
 
@@ -498,8 +616,11 @@ def list_stores(user: User = Depends(current_user), db: Session = Depends(get_db
             Movement.store_id == s.id, Movement.kind == "issue", Movement.occurred_at >= today)) or 0)
         last = db.scalars(select(MeterReading).where(MeterReading.store_id == s.id)
                           .order_by(MeterReading.occurred_at.desc()).limit(1)).first()
+        sensor = db.scalars(select(SensorReading).where(SensorReading.store_id == s.id)
+                            .order_by(SensorReading.occurred_at.desc()).limit(1)).first()
         out.append({**serialize.store(s, store_stock_ml(db, s.id)), "issued_today_ml": issued,
-                    "last_meter": serialize.meter(last) if last else None,
+                    "last_meter": serialize.meter(last) if last else None, "has_sensor": bool(s.sensor_key_hash),
+                    "last_sensor": {"level_ml": sensor.level_ml, "occurred_at": serialize.dt_to_ms(sensor.occurred_at)} if sensor else None,
                     "devices": [{"id": d.id, "name": d.name, "letter": d.letter, "active": d.active,
                                  "last_seen_at": serialize.dt_to_ms(d.last_seen_at) if d.last_seen_at else None}
                                 for d in devices]})
@@ -528,6 +649,51 @@ def create_store(body: StoreIn, user: User = Depends(admin_user), db: Session = 
     audit(db, user.id, "store.created", code, f"opening {litres(opening)} L")
     db.commit()
     return serialize.store(s, store_stock_ml(db, s.id))
+
+
+@router.get("/station-fills")
+def station_fills(days: int = Query(default=7, ge=1, le=62), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Fills that station logins confirmed, with whether a storekeeper slip matches each one."""
+    from .station import fill_row
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.scalars(select(StationFill).where(StationFill.occurred_at >= since).order_by(StationFill.occurred_at.desc()).limit(500)).all()
+    names = {st.id: st.name for st in db.scalars(select(Station))}
+    return [{**fill_row(f), "station_name": names.get(f.station_id)} for f in rows]
+
+
+@router.post("/stores/{store_id}/sensor-key")
+def new_sensor_key(store_id: str, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """A new key for this tank's level sensor. Shown once; an older key stops working."""
+    s = _get(db, Store, store_id, "Store")
+    key = "afs_" + secrets.token_urlsafe(24)
+    s.sensor_key_hash = token_hash(key)
+    touch(db, s)
+    audit(db, user.id, "store.sensor_key", s.code)
+    db.commit()
+    return {"key": key, "url": "/api/v1/sensor/readings"}
+
+
+@router.delete("/stores/{store_id}/sensor-key")
+def remove_sensor_key(store_id: str, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    s = _get(db, Store, store_id, "Store")
+    s.sensor_key_hash = None
+    touch(db, s)
+    audit(db, user.id, "store.sensor_key_removed", s.code)
+    db.commit()
+    return {"removed": True}
+
+
+@router.get("/stores/{store_id}/sensor")
+def sensor_readings(store_id: str, days: int = Query(default=3, ge=1, le=31), user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    """Sensor levels with the recorded stock at the same moment."""
+    s = _get(db, Store, store_id, "Store")
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.scalars(select(SensorReading).where(SensorReading.store_id == s.id, SensorReading.occurred_at >= since)
+                      .order_by(SensorReading.occurred_at.desc()).limit(500)).all()
+    return {"store": serialize.store(s, store_stock_ml(db, s.id)), "tolerance_ml": int(setting_float(db, "sensor_gap_litres") * 1000),
+            "readings": [{"level_ml": r.level_ml, "occurred_at": serialize.dt_to_ms(r.occurred_at),
+                          "recorded_ml": alerts._recorded_at(db, s.id, r.occurred_at)} for r in rows]}
 
 
 @router.patch("/stores/{store_id}")
@@ -762,15 +928,21 @@ def update_device(device_id: str, body: DevicePatch, user: User = Depends(admin_
 
 # ---------------------------------------------------------------- people
 
+PHONE = r"^(\+?[0-9 ]{7,20})?$"
+
+
 class UserIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    role: str = Field(pattern="^(admin|office|storekeeper)$")
+    role: str = Field(pattern="^(admin|office|storekeeper|station)$")
     username: str | None = Field(default=None, max_length=80)
     email: str | None = Field(default=None, max_length=200)
     password: str | None = Field(default=None, max_length=200)
     pin: str | None = Field(default=None, max_length=6)
     store_id: str | None = None
+    station_id: str | None = None
     notify_email: bool = True
+    phone: str | None = Field(default=None, max_length=30, pattern=PHONE)
+    notify_text: bool = False
 
 
 class UserPatch(BaseModel):
@@ -779,8 +951,11 @@ class UserPatch(BaseModel):
     password: str | None = Field(default=None, max_length=200)
     pin: str | None = Field(default=None, max_length=6)
     store_id: str | None = None
+    station_id: str | None = None
     active: bool | None = None
     notify_email: bool | None = None
+    phone: str | None = Field(default=None, max_length=30, pattern=PHONE)
+    notify_text: bool | None = None
 
 
 def _apply_secrets(u: User, password: str | None, pin: str | None) -> None:
@@ -801,7 +976,8 @@ def list_users(user: User = Depends(current_user), db: Session = Depends(get_db)
 
 @router.post("/users")
 def create_user(body: UserIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
-    u = User(name=body.name.strip(), role=body.role, email=(body.email or None), notify_email=body.notify_email)
+    u = User(name=body.name.strip(), role=body.role, email=(body.email or None), notify_email=body.notify_email,
+             phone=(body.phone or "").replace(" ", "") or None, notify_text=body.notify_text)
     if body.role == "storekeeper":
         if not body.pin:
             raise HTTPException(400, "Give the storekeeper a 4 to 6 digit PIN")
@@ -809,9 +985,14 @@ def create_user(body: UserIn, user: User = Depends(admin_user), db: Session = De
             _get(db, Store, body.store_id, "Store")
         u.store_id = body.store_id
     else:
+        if body.role == "station":
+            if not body.station_id:
+                raise HTTPException(400, "Choose the filling station this login is for")
+            _get(db, Station, body.station_id, "Station")
+            u.station_id, u.notify_email = body.station_id, False
         username = (body.username or "").strip().lower()
         if not username or not body.password:
-            raise HTTPException(400, "Admin and office accounts need a user name and a password")
+            raise HTTPException(400, "Admin, office and station accounts need a user name and a password")
         if db.scalar(select(User.id).where(User.username == username)):
             raise HTTPException(400, f"User name {username} is taken")
         u.username = username
@@ -829,9 +1010,14 @@ def update_user(user_id: str, body: UserPatch, user: User = Depends(admin_user),
     changes = body.model_dump(exclude_unset=True)
     if u.id == user.id and changes.get("active") is False:
         raise HTTPException(400, "You cannot switch off your own account")
-    for name in ("name", "email", "active", "notify_email"):
+    for name in ("name", "email", "active", "notify_email", "notify_text"):
         if name in changes:
             setattr(u, name, changes[name])
+    if "phone" in changes:
+        u.phone = (body.phone or "").replace(" ", "") or None
+    if "station_id" in changes and u.role == "station":
+        _get(db, Station, body.station_id or "", "Station")
+        u.station_id = body.station_id
     if "store_id" in changes and u.role == "storekeeper":
         if body.store_id:
             _get(db, Store, body.store_id, "Store")
@@ -1010,7 +1196,8 @@ def reject_correction(correction_id: str, body: DecisionIn, user: User = Depends
 @router.get("/settings")
 def get_settings(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return {"values": all_settings(db), "defaults": DEFAULT_SETTINGS,
-            "email_enabled": settings.email_enabled, "bc_enabled": settings.bc_enabled}
+            "email_enabled": settings.email_enabled, "bc_enabled": settings.bc_enabled,
+            "text_enabled": settings.text_enabled, "text_channel": settings.text_channel if settings.text_enabled else ""}
 
 
 @router.put("/settings")
@@ -1044,7 +1231,7 @@ def put_settings(body: dict[str, str], user: User = Depends(admin_user), db: Ses
 # ---------------------------------------------------------------- reports
 
 @router.get("/reports/consumption")
-def consumption(start: date, end: date, group: str = Query(default="asset", pattern="^(asset|store|site|day)$"),
+def consumption(start: date, end: date, group: str = Query(default="asset", pattern="^(asset|store|site|day|ownership|supplier|work_site|type)$"),
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     since, until = _range(start, end)
     rows = db.scalars(select(Movement).where(Movement.kind.in_(("issue", "outside")), Movement.occurred_at >= since,
@@ -1064,6 +1251,26 @@ def consumption(start: date, end: date, group: str = Query(default="asset", patt
             if m.dest_type != "site":
                 continue
             key, label, extra = m.dest_location_code, m.dest_location_code, {}
+        elif group == "ownership":
+            if not m.asset:
+                continue
+            key = m.asset.ownership
+            label, extra = ("Company" if key == "company" else "Rented"), {}
+        elif group == "supplier":
+            if not m.asset or m.asset.ownership != "rented":
+                continue
+            key = m.asset.rental_supplier or "(supplier not set)"
+            label, extra = key, {}
+        elif group == "work_site":
+            # Barrels sent to a site count for that site; vehicles and machines for the site they work at.
+            key = m.dest_location_code if m.dest_type == "site" else (m.work_site_code or "(not given)")
+            label, extra = key, {}
+        elif group == "type":
+            if not m.asset:
+                continue
+            key = f"{m.asset.kind}:{m.asset.asset_type or ''}"
+            label = m.asset.asset_type or ("Machine" if m.asset.kind == "machine" else "Vehicle")
+            extra = {"kind": m.asset.kind}
         else:
             day = m.occurred_at.astimezone(settings.timezone).date().isoformat()
             key, label, extra = day, day, {}
@@ -1072,6 +1279,66 @@ def consumption(start: date, end: date, group: str = Query(default="asset", patt
         row["fills"] += 1
     items = sorted(totals.values(), key=lambda r: -(r["from_stores_ml"] + r["outside_ml"]))
     return {"start": start.isoformat(), "end": end.isoformat(), "group": group, "items": items}
+
+
+def _reading(text: str) -> float | None:
+    try:
+        value = float(text.replace(",", "").strip())
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+@router.get("/reports/efficiency")
+def efficiency(start: date, end: date, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """km per litre for vehicles and litres per hour for machines, only where the readings support it.
+
+    Fills are taken in time order. The fuel of every fill after the first reading is set against the distance
+    or hours between the first and last reading (fill to fill). An asset with fewer than 3 usable readings,
+    or readings that go backwards, shows "insufficient data" with fuel issued only.
+    """
+    since, until = _range(start, end)
+    rows = db.scalars(select(Movement).where(Movement.kind.in_(("issue", "outside")), Movement.asset_id.is_not(None),
+                                             Movement.occurred_at >= since, Movement.occurred_at < until)
+                      .order_by(Movement.occurred_at)).all()
+    by_asset: dict[str, list[Movement]] = {}
+    for m in rows:
+        by_asset.setdefault(m.asset_id, []).append(m)
+    items = []
+    for fills in by_asset.values():
+        asset = fills[0].asset
+        total = sum(m.litres_ml for m in fills)
+        read = [(m, _reading(m.reading)) for m in fills if _reading(m.reading) is not None]
+        item = {"asset_id": asset.id, "plate": asset.plate, "kind": asset.kind, "asset_type": asset.asset_type,
+                "ownership": asset.ownership, "fills": len(fills), "litres_ml": total, "readings": len(read),
+                "value": None, "unit": "km/L" if asset.kind == "vehicle" else "L/h", "status": "insufficient"}
+        values = [v for _, v in read]
+        if len(read) >= 3 and all(b >= a for a, b in zip(values, values[1:])):
+            span = values[-1] - values[0]
+            fuel_l = sum(m.litres_ml for m, _ in read[1:]) / 1000
+            if span > 0 and fuel_l > 0:
+                item["value"] = round(span / fuel_l, 2) if asset.kind == "vehicle" else round(fuel_l / span, 2)
+                item["span"] = span
+                item["status"] = "ok"
+        elif len(read) >= 2 and any(b < a for a, b in zip(values, values[1:])):
+            item["status"] = "readings_backwards"
+        items.append(item)
+    # Compare each asset with others of the same type: more than 30% worse is worth a look.
+    groups: dict[tuple, list[float]] = {}
+    for i in items:
+        if i["value"] is not None:
+            groups.setdefault((i["kind"], i["asset_type"]), []).append(i["value"])
+    for i in items:
+        same = sorted(groups.get((i["kind"], i["asset_type"]), []))
+        if i["value"] is None or len(same) < 3:
+            continue
+        median = same[len(same) // 2]
+        i["type_median"] = median
+        worse = i["value"] < median * 0.7 if i["kind"] == "vehicle" else i["value"] > median * 1.3
+        if worse:
+            i["status"] = "check"
+    items.sort(key=lambda i: (i["status"] != "check", i["status"] == "insufficient", -i["litres_ml"]))
+    return {"start": start.isoformat(), "end": end.isoformat(), "items": items}
 
 
 @router.get("/reports/movements.xlsx")

@@ -85,7 +85,7 @@ def export_movements(rows: list[Movement]) -> bytes:
     sheet.title = "Fuel movements"
     head = ["Date and time", "Slip", "Type", "Store", "Vehicle / machine / site", "Ownership", "Station",
             "Litres", "Store change (L)", "Reference", "Reading", "Storekeeper", "Driver / received by", "Signed", "BC status",
-            "BC document", "Amount (Rs)"]
+            "BC document", "Amount (Rs)", "Work site"]
     sheet.append(head)
     for cell in sheet[1]:
         cell.font = Font(bold=True, color="FFFFFF")
@@ -93,15 +93,16 @@ def export_movements(rows: list[Movement]) -> bytes:
     kinds = {"receipt": "Fuel received", "issue": "Fuel given", "outside": "Outside station", "purchase": "Bought for barrels", "transfer": "Sent to another store", "adjustment": "Adjustment", "opening": "Opening stock"}
     for m in rows:
         when = m.occurred_at.astimezone(settings.timezone).replace(tzinfo=None)
-        target = m.asset.plate if m.asset else (f"Site {m.dest_location_code}" if m.dest_location_code else "")
+        target = m.asset.plate if m.asset else (f"Site {m.dest_location_code}" if m.dest_location_code else
+                                                (f"Store {m.dest_store.code}" if m.dest_store else ""))
         sheet.append([when, m.slip_no, kinds.get(m.kind, m.kind), m.store.code if m.store else "", target,
                       (m.asset.ownership.title() if m.asset else ""), m.station.name if m.station else "",
                       float(litres(m.litres_ml) or 0), float(litres(m.store_delta_ml) or 0), m.reference, m.reading,
                       m.recorder.name if m.recorder else "", m.requested_by_name,
                       "Yes" if "requested" in (m.signed_roles or "") else "", m.erp_status, m.erp_document_no or "",
-                      m.amount_cents / 100 if m.amount_cents is not None else ""])
+                      m.amount_cents / 100 if m.amount_cents is not None else "", m.work_site_code or ""])
         sheet.cell(sheet.max_row, 1).number_format = "yyyy-mm-dd hh:mm"
-    for column, width in zip("ABCDEFGHIJKLMNOPQ", (18, 22, 16, 12, 24, 11, 20, 9, 14, 16, 10, 16, 20, 8, 10, 14, 12)):
+    for column, width in zip("ABCDEFGHIJKLMNOPQR", (18, 22, 16, 12, 24, 11, 20, 9, 14, 16, 10, 16, 20, 8, 10, 14, 12, 12)):
         sheet.column_dimensions[column].width = width
     out = io.BytesIO()
     book.save(out)
