@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -31,13 +32,18 @@ MAX_PHOTO = 4 * 1024 * 1024
 MAX_SIGNATURE = 120 * 1024
 SIGNATURE_ROLES = ("requested", "issued", "certified")
 PNG = b"\x89PNG\r\n\x1a\n"
-TABLET_SETTINGS = ("quick_litres", "max_issue_l_vehicle", "max_issue_l_machine", "refuel_hours", "meter_gap_litres",
+TABLET_SETTINGS = ("quick_litres", "max_issue_l_vehicle", "max_issue_l_machine", "refuel_hours", "meter_gap_litres", "dip_checks",
                    "slip_company_name", "slip_company_address")
 
 
 class EnrollIn(BaseModel):
     code: str = Field(min_length=6, max_length=12)
     device_name: str = Field(default="Tablet", max_length=80)
+
+
+class DipIn(BaseModel):
+    seal: str = Field(max_length=20)
+    litres_ml: int = Field(ge=0, le=1_000_000)
 
 
 class MovementIn(BaseModel):
@@ -76,6 +82,14 @@ class MovementIn(BaseModel):
     purchase_id: str | None = None  # receipt: the purchase or transfer in transit that arrived
     store_id: str | None = None  # the tank it was issued from or received into (default: the tablet's own tank)
     work_site_code: str | None = None  # issue or outside fill: the site the vehicle or machine works at
+    barrel_count: int | None = Field(default=None, ge=1, le=2000)  # purchase into barrels
+    barrel_size_ml: int | None = Field(default=None, ge=1000, le=1_000_000)
+    seal_from: str = Field(default="", max_length=20)
+    seal_to: str = Field(default="", max_length=20)
+    barrels_arrived: int | None = Field(default=None, ge=0, le=2000)  # receipt of a barrel batch
+    seals_ok: bool | None = None
+    seal_note: str = Field(default="", max_length=200)
+    dips: list[DipIn] = Field(default_factory=list, max_length=20)
 
 
 class CountIn(BaseModel):
@@ -274,6 +288,11 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
             m.purchase_id = purchase.id
             if m.expected_ml is None:
                 m.expected_ml = purchase.litres_ml
+            if purchase.barrel_count:
+                if data.barrels_arrived is None or data.seals_ok is None:
+                    raise Rejected("Count the barrels and check the seals")
+                m.barrels_arrived, m.seals_ok, m.seal_note = data.barrels_arrived, data.seals_ok, data.seal_note.strip()
+                m.dips = json.dumps([{"seal": d.seal.strip().upper(), "litres_ml": d.litres_ml} for d in data.dips])
     elif data.kind == "issue":
         m.store_delta_ml = -data.litres_ml
         if data.dest_type == "asset":
@@ -314,6 +333,11 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
         m.store_id, m.station_id = destination.id, station.id
         m.duplicate_receipt = _receipt_used(db, station.id, m.reference)
         m.erp_status = "not_needed"  # BC gets the receipt (GRN) when it arrives
+        if data.barrel_count:
+            if not data.barrel_size_ml:
+                raise Rejected("Enter the barrel size")
+            m.barrel_count, m.barrel_size_ml = data.barrel_count, data.barrel_size_ml
+            m.seal_from, m.seal_to = data.seal_from.strip().upper(), data.seal_to.strip().upper()
     elif data.kind == "transfer":
         destination = db.get(Store, data.dest_store_id or "")
         if destination is None or not destination.active:

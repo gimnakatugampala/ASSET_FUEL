@@ -24,6 +24,14 @@ object BarrelStatus {
 /** The admin asked for a (clearer) photo of a saved slip. */
 data class PhotoRequest(val id: String, val movementId: String, val slipNo: String, val note: String)
 
+/** Fuel bought into barrels as one batch: how many barrels, their size, and the numbered seals put on them. */
+data class BarrelBatch(val count: Int, val sizeMl: Long, val sealFrom: String, val sealTo: String) {
+    val capacityMl get() = count * sizeMl
+}
+
+/** What the storekeeper found when a barrel batch arrived: barrels counted, seals intact, and dip checks (seal to litres). */
+data class BarrelArrival(val barrels: Int, val sealsOk: Boolean, val sealNote: String, val dips: List<Pair<String, Long>>)
+
 /** An open Business Central purchase order line for diesel: a delivery the office is expecting. */
 data class PurchaseOrder(val id: String, val documentNo: String, val storeId: String?, val outstandingMl: Long,
                          val expectedDate: String, val vendor: String)
@@ -70,7 +78,11 @@ data class Movement(
     val purchaseId: String? = null,
     /** On a transfer: the store the fuel is sent to. */
     val destStoreId: String? = null,
+    /** Fuel bought into barrels: the batch that left the station, with its numbered seals. */
+    val barrelCount: Int? = null, val barrelSizeMl: Long? = null, val sealFrom: String = "", val sealTo: String = "",
 ) {
+    val isBarrelBatch get() = kind == "purchase" && (barrelCount ?: 0) > 0
+
     /** The store fuel in transit is going to: a purchase is kept under it, a transfer names it. */
     val goingTo: String? get() = if (kind == "transfer") destStoreId else storeId
 

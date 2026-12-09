@@ -46,6 +46,37 @@ object Fuel {
         return current + key
     }
 
+    /** The last seal of a batch: first seal "S-50121" and 200 barrels -> "S-50320". Null when the seal has no number. */
+    fun lastSeal(first: String, count: Int): String? {
+        val m = Regex("^(.*?)(\\d+)$").find(first.trim().uppercase()) ?: return null
+        if (count < 1) return null
+        val digits = m.groupValues[2]
+        val last = digits.toLong() + count - 1
+        return m.groupValues[1] + last.toString().padStart(digits.length, '0')
+    }
+
+    /** How many seals a range covers, or null when the two ends are not numbered alike. */
+    fun sealCount(first: String, last: String): Int? {
+        val a = Regex("^(.*?)(\\d+)$").find(first.trim().uppercase()) ?: return null
+        val b = Regex("^(.*?)(\\d+)$").find(last.trim().uppercase()) ?: return null
+        if (a.groupValues[1] != b.groupValues[1]) return null
+        val n = b.groupValues[2].toLong() - a.groupValues[2].toLong() + 1
+        return if (n in 1..100_000) n.toInt() else null
+    }
+
+    /**
+     * Barrels to dip-check on arrival, picked at random from the seal range. The same batch always gets the
+     * same picks (seeded by its id), so leaving and opening the screen again cannot be used to choose others.
+     */
+    fun dipSeals(batchId: String, first: String, last: String, count: Int, picks: Int): List<String> {
+        val n = sealCount(first, last) ?: count
+        if (n < 1 || picks < 1) return emptyList()
+        val numbered = sealCount(first, last) != null
+        val random = java.util.Random(batchId.hashCode().toLong())
+        val chosen = (0 until n).shuffled(random).take(minOf(picks, n)).sorted()
+        return chosen.map { i -> if (numbered) lastSeal(first, i + 1)!! else "Barrel ${i + 1}" }
+    }
+
     fun pinKeypad(current: String, key: String): String = when {
         key == "<" -> current.dropLast(1)
         key.length == 1 && key[0].isDigit() && current.length < 6 -> current + key

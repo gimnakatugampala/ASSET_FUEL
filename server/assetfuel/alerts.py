@@ -147,6 +147,10 @@ def check_movement(db: Session, m: Movement) -> None:
 
     if m.kind in ("outside", "purchase", "receipt"):
         _check_receipt_evidence(db, m)
+    if m.kind == "purchase" and m.barrel_count:
+        _check_barrel_batch(db, m)
+    if m.kind == "receipt" and m.purchase_id and m.barrels_arrived is not None:
+        _check_barrel_arrival(db, m)
 
     if m.kind == "purchase" and m.duplicate_receipt:
         raise_alert(db, "duplicate_receipt", "high", f"Receipt {m.reference} recorded twice",
@@ -461,3 +465,58 @@ def check_sensor_readings(db: Session, now: datetime | None = None) -> None:
                         f"At {_local(r.occurred_at).strftime('%d %b %H:%M')} the tank sensor and the recorded stock differ by "
                         f"{litres(abs(r.level_ml - recorded))} L. A count will settle it.",
                         f"{store_id}:{_local(r.occurred_at).date()}", store_id=store_id)
+
+
+# ---------------------------------------------------------------- barrel batches (fuel bought into barrels)
+
+def _seal_count(m: Movement) -> int | None:
+    """Barrels covered by a numbered seal range, when both ends are numbers with the same prefix."""
+    import re
+    a, b = re.match(r"^(.*?)(\d+)$", m.seal_from or ""), re.match(r"^(.*?)(\d+)$", m.seal_to or "")
+    if not a or not b or a.group(1) != b.group(1):
+        return None
+    return int(b.group(2)) - int(a.group(2)) + 1
+
+
+def _check_barrel_batch(db: Session, m: Movement) -> None:
+    capacity = m.barrel_count * m.barrel_size_ml
+    batch = f"{m.barrel_count} barrels of {litres(m.barrel_size_ml)} L"
+    if m.litres_ml > capacity:
+        raise_alert(db, "barrels_overfilled", "high", f"{m.slip_no}: receipt shows more fuel than the barrels hold",
+                    f"Receipt {m.reference}: {litres(m.litres_ml)} L, but {batch} hold {litres(capacity)} L. "
+                    "Check the receipt and the barrel count.", m.id, movement_id=m.id, store_id=m.store_id)
+    if not m.seal_from:
+        raise_alert(db, "no_seals", "medium", f"{m.slip_no}: barrels left the station without seal numbers",
+                    f"{batch}. Without seals, fuel taken on the way cannot be traced.", m.id, movement_id=m.id, store_id=m.store_id)
+        return
+    seals = _seal_count(m)
+    if seals is not None and seals != m.barrel_count:
+        raise_alert(db, "seal_range", "medium", f"{m.slip_no}: {seals} seals for {m.barrel_count} barrels",
+                    f"Seals {m.seal_from} to {m.seal_to} do not match the barrel count.", m.id, movement_id=m.id, store_id=m.store_id)
+
+
+def _check_barrel_arrival(db: Session, m: Movement) -> None:
+    import json
+    purchase = db.get(Movement, m.purchase_id)
+    if purchase is None or not purchase.barrel_count:
+        return
+    where = m.store.code if m.store else "the store"
+    if m.barrels_arrived < purchase.barrel_count:
+        raise_alert(db, "barrels_missing", "high", f"{purchase.barrel_count - m.barrels_arrived} barrels missing on arrival at {where}",
+                    f"{purchase.slip_no} left the station with {purchase.barrel_count} barrels; {m.barrels_arrived} arrived ({m.slip_no}).",
+                    m.id, movement_id=m.id, store_id=m.store_id)
+    if m.seals_ok is False:
+        raise_alert(db, "seal_broken", "high", f"Broken or missing seals on {purchase.slip_no}",
+                    f"Found on arrival at {where} ({m.slip_no}): {m.seal_note or 'no seal numbers given'}. "
+                    f"Seals were {purchase.seal_from} to {purchase.seal_to}.", m.id, movement_id=m.id, store_id=m.store_id)
+    dips = json.loads(m.dips) if m.dips else []
+    if not dips:
+        return
+    average = purchase.litres_ml / purchase.barrel_count
+    short_ml = setting_float(db, "dip_short_litres") * 1000
+    low = [d for d in dips if d["litres_ml"] < average - short_ml]
+    if low:
+        listed = ", ".join(f"{d['seal']}: {litres(d['litres_ml'])} L" for d in low)
+        raise_alert(db, "dip_short", "medium", f"Dip check: {len(low)} of {len(dips)} barrels short on {purchase.slip_no}",
+                    f"Average per barrel from the receipt is {litres(round(average))} L. Short: {listed}.",
+                    m.id, movement_id=m.id, store_id=m.store_id)

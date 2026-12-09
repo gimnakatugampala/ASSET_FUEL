@@ -183,4 +183,18 @@ class FuelTest {
         assertFalse(Fuel.sameDay(morning, morning + 15 * 3_600_000L))
         assertEquals(9, Fuel.hourOf(morning))
     }
+
+    @Test
+    fun barrelSealsAndDipPicks() {
+        assertEquals("S-50320", Fuel.lastSeal("s-50121", 200))
+        assertEquals("000110", Fuel.lastSeal("000101", 10))
+        assertEquals(null, Fuel.lastSeal("ABC", 10))
+        assertEquals(200, Fuel.sealCount("S-50121", "s-50320"))
+        assertEquals(null, Fuel.sealCount("S-50121", "T-50320"))
+        val picks = Fuel.dipSeals("batch-1", "S-50121", "S-50320", 200, 3)
+        assertEquals(3, picks.size)
+        assertEquals(picks, Fuel.dipSeals("batch-1", "S-50121", "S-50320", 200, 3)) // same batch, same picks
+        assertTrue(picks.all { it.startsWith("S-50") && it.substring(2).toInt() in 50121..50320 })
+        assertEquals(listOf("Barrel 1", "Barrel 2"), Fuel.dipSeals("b", "", "", 2, 5))
+    }
 }

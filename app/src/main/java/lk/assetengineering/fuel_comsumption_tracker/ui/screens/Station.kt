@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.sp
 import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
 import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptRead
 import lk.assetengineering.fuel_comsumption_tracker.data.Asset
+import lk.assetengineering.fuel_comsumption_tracker.data.BarrelArrival
+import lk.assetengineering.fuel_comsumption_tracker.data.BarrelBatch
 import lk.assetengineering.fuel_comsumption_tracker.data.Movement
 import lk.assetengineering.fuel_comsumption_tracker.data.Station
 import lk.assetengineering.fuel_comsumption_tracker.data.Tablet
@@ -185,12 +187,20 @@ fun PurchaseScreen(tablet: Tablet, nav: Nav, actions: Actions) {
     var amount by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf("") }
     var barrels by rememberSaveable { mutableStateOf("") }
+    var size by rememberSaveable { mutableStateOf("200") }
+    var sealFrom by rememberSaveable { mutableStateOf("") }
+    var sealTo by rememberSaveable { mutableStateOf("") }
     val receipt = rememberReceiptState()
     val station = stations.firstOrNull { it.id == stationId }
     val destination = stores.firstOrNull { it.id == storeId }
     val ml = Fuel.parseMl(text)
     val duplicate = if (station != null && receiptNo.isNotBlank()) tablet.receiptSeen(station.id, receiptNo) else null
-    val ready = station != null && destination != null && ml != null && ml > 0 && receiptNo.isNotBlank() && duplicate == null && receipt.ready
+    val count = barrels.toIntOrNull()?.takeIf { it > 0 }
+    val sizeMl = size.toLongOrNull()?.takeIf { it in 1..1000 }?.let { it * 1000 }
+    val batch = if (count != null && sizeMl != null) BarrelBatch(count, sizeMl, sealFrom, sealTo) else null
+    val seals = Fuel.sealCount(sealFrom, sealTo)
+    val ready = station != null && destination != null && ml != null && ml > 0 && receiptNo.isNotBlank() && duplicate == null &&
+        receipt.ready && batch != null
 
     val fill: (ReceiptRead) -> Unit = { r ->
         r.litresMl?.let { text = keypadText(it) }
@@ -210,7 +220,26 @@ fun PurchaseScreen(tablet: Tablet, nav: Nav, actions: Actions) {
                     "Open the existing purchase from Past slips.", Tone.Bad)
                 Field("Amount paid (Rs)", amount, { amount = digits(it, 12) }, numeric = true)
                 Field("Receipt date and time", date, { date = it.take(30) }, placeholder = "23/11/2026 07:40")
-                Field("Barrels (optional)", barrels, { barrels = it.filter { c -> c.isDigit() }.take(3) }, numeric = true)
+                Hint("The barrels, as one batch. Nobody scans barrels one by one.")
+                Field("Number of barrels", barrels, { v ->
+                    barrels = v.filter { c -> c.isDigit() }.take(4)
+                    barrels.toIntOrNull()?.let { n -> Fuel.lastSeal(sealFrom, n)?.let { sealTo = it } }
+                }, numeric = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Barrel size", fontSize = 16.sp, color = AF.Muted)
+                    for (s in listOf("200", "210")) ListRow("stock", "$s L", selected = size == s, onClick = { size = s },
+                        modifier = Modifier.weight(1f)) {}
+                }
+                Field("Barrel size in litres (if other)", size, { size = digits(it, 4) }, numeric = true)
+                Field("First seal number", sealFrom, { v ->
+                    sealFrom = v.take(20)
+                    count?.let { n -> Fuel.lastSeal(sealFrom, n)?.let { sealTo = it } }
+                }, placeholder = "e.g. 50121")
+                Field("Last seal number", sealTo, { sealTo = it.take(20) })
+                if (batch != null && ml != null && ml > batch.capacityMl) Banner("${Fuel.litresWithUnit(ml)} does not fit in " +
+                    "$count barrels of ${Fuel.litresWithUnit(sizeMl!!)} (${Fuel.litresWithUnit(batch.capacityMl)}). Check the receipt and the count.", Tone.Bad)
+                if (count != null && sealFrom.isBlank()) Banner("No seal numbers: the admin is told the barrels travelled without seals.", Tone.Warn)
+                if (count != null && seals != null && seals != count) Banner("$seals seals for $count barrels. Check the seal numbers.", Tone.Warn)
                 Hint("Which store is this fuel for?")
                 for (s in stores) ListRow("stock", s.code, s.name, selected = s.id == storeId, onClick = { storeId = s.id }) {}
                 Card(Modifier.fillMaxWidth(), color = AF.Mint) {
@@ -230,13 +259,15 @@ fun PurchaseScreen(tablet: Tablet, nav: Nav, actions: Actions) {
                 val to = destination!!
                 val photo = receipt.photo
                 val evidence = receipt.evidence(Fuel.parseCents(amount), date)
-                val note = listOfNotNull("For ${to.code}", barrels.takeIf { it.isNotEmpty() }?.let { "$it barrel${if (it == "1") "" else "s"}" })
+                val b = batch!!
+                val note = listOfNotNull("For ${to.code}", "${b.count} × ${Fuel.litresWithUnit(b.sizeMl)} barrels",
+                    if (b.sealFrom.isNotBlank()) "seals ${b.sealFrom.trim().uppercase()} to ${b.sealTo.trim().uppercase()}" else null)
                     .joinToString(" · ")
                 nav.go(Route.Sign("Fuel for barrels", "Bought at ${at.label} for ${to.code}", litres,
                     listOfNotNull("Receipt ${receiptNo.trim()}", Fuel.parseCents(amount)?.let { "Rs ${Fuel.rupees(it)}" },
                         note, "In transit: no stock change yet"),
                     Party.Carrier, null, "Storekeeper (bought by)") { signoff ->
-                    tablet.purchase(at, to, litres, receiptNo, note, photo, signoff, evidence)
+                    tablet.purchase(at, to, litres, receiptNo, note, photo, signoff, evidence, b)
                 })
             }
         })
@@ -251,6 +282,10 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
     val orders = remember(tablet.version) { tablet.db.purchaseOrders(tablet.tanks.map { it.id }) }
     var purchaseId by rememberSaveable { mutableStateOf<String?>(null) }
     var orderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var arrived by rememberSaveable { mutableStateOf("") }
+    var sealsOk by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var sealNote by rememberSaveable { mutableStateOf("") }
+    var dipText by rememberSaveable { mutableStateOf(mapOf<String, String>()) }
     var text by rememberSaveable { mutableStateOf("") }
     var reference by rememberSaveable { mutableStateOf("") }
     var expected by rememberSaveable { mutableStateOf("") }
@@ -261,7 +296,15 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
     val ml = Fuel.parseMl(text)
     val expectedMl = purchase?.litresMl ?: Fuel.parseMl(expected)
     // An expected delivery already has its station receipt; other deliveries need the delivery note photo or a reason.
-    val ready = ml != null && ml > 0 && (purchase != null || receipt.ready)
+    // A barrel batch is checked on arrival: barrels counted, seals looked at, and a few barrels dipped at random.
+    val batch = purchase?.takeIf { it.isBarrelBatch }
+    val dipSeals = remember(batch?.id) {
+        batch?.let { Fuel.dipSeals(it.id, it.sealFrom, it.sealTo, it.barrelCount ?: 0, tablet.dipChecks()) } ?: emptyList()
+    }
+    val dips = dipSeals.map { it to Fuel.parseMl(dipText[it] ?: "") }
+    val checked = batch == null || (arrived.toIntOrNull() != null && sealsOk != null && (sealsOk == true || sealNote.isNotBlank()) &&
+        dips.all { it.second != null })
+    val ready = ml != null && ml > 0 && (purchase != null || receipt.ready) && checked
 
     val fill: (ReceiptRead) -> Unit = { r ->
         if (r.number.isNotEmpty() && reference.isBlank()) reference = r.number
@@ -300,6 +343,23 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                     }
                 }
                 if (purchase == null) TankPicker(tablet, actions, "Into tank")
+                if (batch != null) {
+                    Hint("Check the barrels: ${batch.barrelCount} × ${Fuel.litresWithUnit(batch.barrelSizeMl ?: 0)} left the station" +
+                        if (batch.sealFrom.isNotBlank()) ", seals ${batch.sealFrom} to ${batch.sealTo}." else " without seals.")
+                    Field("Barrels that arrived (count them)", arrived, { arrived = digits(it, 4) }, numeric = true)
+                    (arrived.toIntOrNull())?.let { n -> if (n < (batch.barrelCount ?: 0)) Banner("${(batch.barrelCount ?: 0) - n} barrels missing: the admin is alerted.", Tone.Bad) }
+                    Hint("Are all seals there and unbroken?")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ListRow("check", "Yes, all good", selected = sealsOk == true, onClick = { sealsOk = true }, modifier = Modifier.weight(1f)) {}
+                        ListRow("warn", "No", selected = sealsOk == false, onClick = { sealsOk = false }, modifier = Modifier.weight(1f)) {}
+                    }
+                    if (sealsOk == false) Field("Which seals are broken or missing?", sealNote, { sealNote = it.take(200) })
+                    if (dipSeals.isNotEmpty()) {
+                        Hint("Dip these barrels and write the litres in each:")
+                        for (seal in dipSeals) Field("Barrel with seal $seal (litres)", dipText[seal] ?: "",
+                            { v -> dipText = dipText + (seal to digits(v, 4)) }, numeric = true)
+                    }
+                }
                 Hint("Count what actually went into the tank or barrels.")
                 LitresPanel(text)
                 if (purchase == null) {
@@ -316,18 +376,21 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                 val photo = if (purchase == null) receipt.photo else null
                 val evidence = if (purchase == null) receipt.evidence(null, "") else lk.assetengineering.fuel_comsumption_tracker.data.Evidence.NONE
                 val ref = purchase?.let { if (it.kind == "transfer") "${it.slipNo} from ${tablet.storeCode(it.storeId)}" else "${it.slipNo} / receipt ${it.reference}" } ?: reference
+                val arrivedCount = arrived.toIntOrNull()
                 val arrived = purchase
                 nav.go(Route.Sign("Add fuel", "Add to ${store?.code ?: "the store"}", litres,
                     listOfNotNull(ref.trim().takeIf { it.isNotEmpty() }?.let { if (arrived != null) it else "PO / delivery note $it" },
                         expectedMl?.let { "Expected ${Fuel.litresWithUnit(it)}" },
+                        batch?.let { "Barrels arrived: $arrivedCount of ${it.barrelCount} · seals ${if (sealsOk == true) "all good" else "broken or missing"}" },
                         "Stock after: ${Fuel.litresWithUnit(tablet.stockMl(store) + litres)}"),
                     if (arrived != null) Party.Carrier else Party.Delivery, null, "Storekeeper (received by)") { signoff ->
-                    tablet.receive(litres, expectedMl, ref, photo, signoff, evidence, arrived)
+                    tablet.receive(litres, expectedMl, ref, photo, signoff, evidence, arrived,
+                        batch?.let { BarrelArrival(arrivedCount!!, sealsOk!!, sealNote, dips.map { (s, l) -> s to l!! }) })
                 })
             }
         }, right = {
             Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth(), keyHeight = 72.dp)
-            if (purchase != null) PlainButton("Received all ${Fuel.litresWithUnit(purchase.litresMl)}") { text = keypadText(purchase.litresMl) }
+            if (purchase != null && batch == null) PlainButton("Received all ${Fuel.litresWithUnit(purchase.litresMl)}") { text = keypadText(purchase.litresMl) }
             PlainButton("Cancel") { nav.home() }
         })
     }

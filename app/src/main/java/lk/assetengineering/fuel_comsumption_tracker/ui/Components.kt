@@ -120,8 +120,8 @@ fun OwnershipBadge(rented: Boolean) =
 /** One tappable line in a list: icon, title, smaller line, and something on the right. */
 @Composable
 fun ListRow(icon: String, title: String, sub: String = "", selected: Boolean = false, onClick: (() -> Unit)? = null,
-            right: (@Composable () -> Unit)? = null) {
-    var m = Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(Rounded)
+            modifier: Modifier = Modifier, right: (@Composable () -> Unit)? = null) {
+    var m = modifier.fillMaxWidth().heightIn(min = 72.dp).clip(Rounded)
         .background(if (selected) AF.Mint else AF.Card).border(if (selected) 2.dp else 1.dp, if (selected) AF.Green else AF.Line, Rounded)
     if (onClick != null) m = m.clickable(onClick = onClick)
     Row(m.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
