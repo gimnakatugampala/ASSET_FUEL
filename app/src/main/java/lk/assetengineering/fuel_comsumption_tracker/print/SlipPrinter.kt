@@ -1,5 +1,7 @@
 package lk.assetengineering.fuel_comsumption_tracker.print
 
+import lk.assetengineering.fuel_comsumption_tracker.R
+import lk.assetengineering.fuel_comsumption_tracker.ui.Lang
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
@@ -244,10 +246,10 @@ object SlipPrinter {
     /** Sends the bytes to the printer. Returns null when printed, or a short reason. */
     @SuppressLint("MissingPermission")
     suspend fun printBluetooth(context: Context, address: String, bytes: ByteArray): String? = withContext(Dispatchers.IO) {
-        if (!hasBluetoothPermission(context)) return@withContext "Allow Bluetooth for Asset Fuel in Settings"
+        if (!hasBluetoothPermission(context)) return@withContext Lang.str(context, R.string.print_allow_bluetooth)
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-            ?: return@withContext "This tablet has no Bluetooth"
-        if (!adapter.isEnabled) return@withContext "Bluetooth is off. Turn it on."
+            ?: return@withContext Lang.str(context, R.string.print_no_bluetooth)
+        if (!adapter.isEnabled) return@withContext Lang.str(context, R.string.print_bluetooth_off)
         try {
             val socket = adapter.getRemoteDevice(address).createRfcommSocketToServiceRecord(SPP)
             socket.use {
@@ -258,11 +260,11 @@ object SlipPrinter {
             }
             null
         } catch (error: IOException) {
-            "The printer did not answer. Check it is on, has paper and is near."
+            Lang.str(context, R.string.print_no_answer)
         } catch (error: SecurityException) {
-            "Allow Bluetooth for Asset Fuel in Settings"
+            Lang.str(context, R.string.print_allow_bluetooth)
         } catch (error: IllegalArgumentException) {
-            "Choose the printer again in Tablet settings"
+            Lang.str(context, R.string.print_choose_again)
         }
     }
 

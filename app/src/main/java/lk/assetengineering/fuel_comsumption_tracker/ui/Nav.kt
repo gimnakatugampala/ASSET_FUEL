@@ -1,6 +1,8 @@
 package lk.assetengineering.fuel_comsumption_tracker.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.mutableStateListOf
+import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.data.Asset
 import lk.assetengineering.fuel_comsumption_tracker.data.Movement
 import lk.assetengineering.fuel_comsumption_tracker.data.Signoff
@@ -15,12 +17,30 @@ sealed interface Target {
 
 enum class Job { Give, Outside }
 
-/** Who signs the first box of the slip, with the job titles offered under the name. */
-enum class Party(val label: String, val titles: List<String>) {
-    Driver("Driver (requested by)", listOf("Driver", "Operator")),
-    Collector("Collected by", listOf("Driver", "Site supervisor", "Helper")),
-    Delivery("Delivered by", listOf("Bowser driver", "Supplier")),
-    Carrier("Carried by (driver)", listOf("Driver", "Helper")),
+/**
+ * Who signs the first box of the slip, with the job titles offered under the name. The titles are saved
+ * and printed in English; the screen shows them in the chosen language (see jobTitleName).
+ */
+enum class Party(@StringRes val label: Int, @StringRes val short: Int, val titles: List<String>) {
+    Driver(R.string.party_driver, R.string.party_driver_short, listOf("Driver", "Operator")),
+    Collector(R.string.party_collector, R.string.party_collector_short, listOf("Driver", "Site supervisor", "Helper")),
+    Delivery(R.string.party_delivery, R.string.party_delivery_short, listOf("Bowser driver", "Supplier")),
+    Carrier(R.string.party_carrier, R.string.party_carrier_short, listOf("Driver", "Helper")),
+}
+
+/** Screen name of a saved job title. */
+@StringRes
+fun jobTitleRes(title: String): Int? = when (title) {
+    "Driver" -> R.string.title_driver
+    "Operator" -> R.string.title_operator
+    "Site supervisor" -> R.string.title_site_supervisor
+    "Helper" -> R.string.title_helper
+    "Bowser driver" -> R.string.title_bowser_driver
+    "Supplier" -> R.string.title_supplier
+    "Supervisor" -> R.string.title_supervisor
+    "Site engineer" -> R.string.title_site_engineer
+    "Manager" -> R.string.title_manager
+    else -> null
 }
 
 sealed interface Route {

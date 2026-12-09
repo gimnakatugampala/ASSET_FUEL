@@ -1,35 +1,32 @@
 package lk.assetengineering.fuel_comsumption_tracker.ui.screens
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.material3.Text
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AF
+import androidx.compose.ui.res.stringResource
+import lk.assetengineering.fuel_comsumption_tracker.R
+import lk.assetengineering.fuel_comsumption_tracker.data.Movement
 
-/** The usual tablet layout: a wide left part and a right part of the same height. */
+/** Words the data layer keeps in English (they are stored and printed), shown here in the screen language. */
+
 @Composable
-fun TwoColumns(
-    leftWeight: Float = 1f,
-    rightWeight: Float = 1f,
-    left: @Composable ColumnScope.() -> Unit,
-    right: @Composable ColumnScope.() -> Unit,
-) {
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        Column(Modifier.weight(leftWeight).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), content = left)
-        Column(Modifier.weight(rightWeight).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), content = right)
-    }
+fun barrelStatusName(status: String): String = when (status) {
+    "at_station" -> stringResource(R.string.barrel_at_station)
+    "in_transit" -> stringResource(R.string.barrel_in_transit)
+    "at_site" -> stringResource(R.string.barrel_at_site)
+    "in_use" -> stringResource(R.string.barrel_in_use)
+    "empty" -> stringResource(R.string.barrel_empty)
+    "lost" -> stringResource(R.string.barrel_lost)
+    "disposed" -> stringResource(R.string.barrel_disposed)
+    else -> status
 }
 
+/** "LN-3374", or "Site KDW" for fuel given into barrels at a site. */
 @Composable
-fun Heading(text: String) = Text(text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
+fun targetName(m: Movement): String = m.assetPlate ?: m.siteCode?.let { stringResource(R.string.site_x, it) } ?: ""
 
+/** Tablet.meterDue gives "Start of day" or "End of day". */
 @Composable
-fun Hint(text: String) = Text(text, fontSize = 16.sp, color = AF.Muted)
+fun meterDueName(due: String): String =
+    if (due == "End of day") stringResource(R.string.meter_end_of_day) else stringResource(R.string.meter_start_of_day)
 
+/** Numbers and a point only, at most [max] characters. */
+fun digits(text: String, max: Int) = text.filter { it.isDigit() || it == '.' }.take(max)

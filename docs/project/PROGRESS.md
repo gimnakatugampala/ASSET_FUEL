@@ -1,6 +1,12 @@
 # Progress log
 
-Newest first. Branch: `claude/project-thread-kg8j22`.
+Newest first. Branch: `claude/project-thread-kg8j22` (tablet UI and Sinhala: `claude/project-thread-momb3q`).
+
+## 2026-12-09 (late night)
+- Tablet app redesigned after the user's demo ("not user-friendly and not premium"): English and Sinhala, both orientations, every screen scrolls, a calmer premium look (see DECISIONS).
+- Language: a සිංහල | English switch on the setup and sign-in screens and in Tablet settings. It changes at once, without a restart, and is kept per tablet. Every tablet text is a string resource (about 430 texts, values/ and values-si/). Words to check with storekeepers: docs/project/SINHALA_WORDING.md.
+- Layout: one header (title and where you are), one fixed footer with the screen's buttons (Cancel left, gold main button right), content that scrolls with a fade when there is more below. Wide landscape shows two panes (for example the keypad beside the details); portrait stacks them in one scroll. Turning the tablet keeps what was typed and signed. Header and footer stay clear of the status bar, the navigation bar and the keyboard.
+- Checked on a 10" tablet emulator (Pixel Tablet, 1280x800 dp, like the Tab A 10.1) in both orientations and in Sinhala: setup, sign-in, Home, Give fuel through to a saved slip, Add fuel, barrels purchase, barrels list and settings. Build passes; 20 unit tests pass. APK version 2.2 (code 5).
 
 ## 2026-12-09 (night)
 - Tablet setup: a server address typed without http:// on the local network (192.168.x.x, 10.x, localhost) now uses http://, not https://. Before, the demo setup failed because the tablet spoke https to the plain-http PC server.

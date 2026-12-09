@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -31,6 +33,8 @@ import kotlinx.coroutines.withContext
 import lk.assetengineering.fuel_comsumption_tracker.data.Tablet
 import lk.assetengineering.fuel_comsumption_tracker.print.SlipPrinter
 import lk.assetengineering.fuel_comsumption_tracker.ui.Actions
+import lk.assetengineering.fuel_comsumption_tracker.ui.Lang
+import lk.assetengineering.fuel_comsumption_tracker.ui.Localized
 import lk.assetengineering.fuel_comsumption_tracker.ui.Nav
 import lk.assetengineering.fuel_comsumption_tracker.ui.Route
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.ChooseScreen
@@ -66,7 +70,14 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val tablet = Tablet.get(this)
         SlipPrinter.storeCode = { tablet.storeCode(it) }
-        setContent { AssetFuelTheme { App(tablet) } }
+        Lang.load(this)
+        // Light icons on the green header, dark icons over the white footer. The screens pad
+        // themselves clear of both bars, the same on Android 11 (Tab A) and Android 15+.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
+        setContent { AssetFuelTheme { Localized { App(tablet) } } }
     }
 }
 
@@ -114,7 +125,7 @@ fun App(tablet: Tablet) {
             scanQr = { onResult ->
                 scanCallback[0] = onResult
                 scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                    .setPrompt("Point the camera at the vehicle or machine QR label").setBeepEnabled(true).setOrientationLocked(false))
+                    .setPrompt(Lang.str(context, R.string.scan_prompt)).setBeepEnabled(true).setOrientationLocked(false))
             },
             takePhoto = { onResult ->
                 photoCallback[0] = onResult
@@ -125,7 +136,7 @@ fun App(tablet: Tablet) {
                 scope.launch {
                     val m = tablet.db.movement(movementId)
                     val store = m?.let { tablet.tankOf(it) }
-                    if (m == null || store == null) { onDone("Slip not found"); return@launch }
+                    if (m == null || store == null) { onDone(Lang.str(context, R.string.slip_not_found)); return@launch }
                     val address = tablet.printerAddress()
                     val header = SlipPrinter.Header(tablet.companyName(), tablet.companyAddress())
                     val signature = { role: String -> tablet.signatureFile(m.id, role).takeIf { it.exists() }?.readBytes() }

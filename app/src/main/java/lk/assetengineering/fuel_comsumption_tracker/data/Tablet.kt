@@ -1,5 +1,7 @@
 package lk.assetengineering.fuel_comsumption_tracker.data
 
+import lk.assetengineering.fuel_comsumption_tracker.R
+import lk.assetengineering.fuel_comsumption_tracker.ui.Lang
 import android.content.Context
 import android.util.Base64
 import androidx.compose.runtime.getValue
@@ -29,6 +31,7 @@ class Tablet private constructor(context: Context) {
         }
     }
 
+    private val app: Context = context.applicationContext
     val db = LocalStore(context.applicationContext)
     private val files = context.applicationContext.filesDir
     private val syncLock = Mutex()
@@ -361,9 +364,13 @@ class Tablet private constructor(context: Context) {
             try {
                 withContext(Dispatchers.IO) { syncRounds() }
             } catch (e: ServerError) {
-                error = if (e.status == 401) "This tablet was switched off by the admin. Ask for a new setup code." else e.message ?: "Upload failed"
+                error = when (e.status) {
+                    401 -> Lang.str(app, R.string.sync_switched_off)
+                    0 -> Lang.str(app, R.string.sync_no_connection)
+                    else -> e.message ?: Lang.str(app, R.string.sync_failed)
+                }
             } catch (e: Exception) {
-                error = "Upload failed: ${e.javaClass.simpleName}"
+                error = Lang.str(app, R.string.sync_failed) + " (${e.javaClass.simpleName})"
             }
             withContext(Dispatchers.Main) {
                 store = loadStore()

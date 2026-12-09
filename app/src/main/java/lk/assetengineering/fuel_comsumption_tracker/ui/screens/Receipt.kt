@@ -22,7 +22,10 @@ import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptRead
 import lk.assetengineering.fuel_comsumption_tracker.data.Evidence
 import lk.assetengineering.fuel_comsumption_tracker.data.Station
 import lk.assetengineering.fuel_comsumption_tracker.data.Tablet
+import androidx.compose.ui.res.stringResource
+import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.ui.Actions
+import lk.assetengineering.fuel_comsumption_tracker.ui.Hint
 import lk.assetengineering.fuel_comsumption_tracker.ui.Banner
 import lk.assetengineering.fuel_comsumption_tracker.ui.Card
 import lk.assetengineering.fuel_comsumption_tracker.ui.Field
@@ -97,11 +100,11 @@ fun ReceiptCapture(tablet: Tablet, actions: Actions, state: ReceiptState, label:
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (state.noPhoto) {
             Card(Modifier.fillMaxWidth(), color = AF.Warn) {
-                Text("Typed in, no photo", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AF.WarnInk)
-                Text("This entry is flagged for the admin to review.", fontSize = 15.sp, color = AF.WarnInk)
+                Text(stringResource(R.string.receipt_typed_title), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AF.WarnInk)
+                Text(stringResource(R.string.receipt_typed_body), fontSize = 15.sp, color = AF.WarnInk)
             }
-            Field("Why no photo? (required)", state.reason, { state.reason = it.take(150) })
-            PlainButton("Take a photo instead") { state.noPhoto = false }
+            Field(stringResource(R.string.receipt_why_no_photo), state.reason, { state.reason = it.take(150) })
+            PlainButton(stringResource(R.string.receipt_take_photo_instead), icon = "camera") { state.noPhoto = false }
         } else {
             CaptureParts(tablet, actions, state, label, onRead)
         }
@@ -139,17 +142,16 @@ private fun CaptureParts(tablet: Tablet, actions: Actions, state: ReceiptState, 
             }
         }
         when {
-            state.usedOn.isNotEmpty() -> Banner("This photo is already used on ${state.usedOn}. Nothing was added. " +
-                "Take a photo of the right receipt, or open the existing slip from Past slips.", Tone.Bad)
-            state.reading -> Hint("Reading the receipt…")
+            state.usedOn.isNotEmpty() -> Banner(stringResource(R.string.receipt_photo_used, state.usedOn), Tone.Bad)
+            state.reading -> Hint(stringResource(R.string.receipt_reading))
             state.readDone && (state.readLitresMl != null || state.readNumber.isNotEmpty() || state.readAmountCents != null) ->
-                Banner("Read from the receipt: " + listOfNotNull(
+                Banner(stringResource(R.string.receipt_read_ok, listOfNotNull(
                     state.readLitresMl?.let { Fuel.litresWithUnit(it) },
                     state.readAmountCents?.let { "Rs ${Fuel.rupees(it)}" },
                     state.readNumber.takeIf { it.isNotEmpty() }?.let { "No. $it" },
-                ).joinToString(" · ") + ". Check each value against the paper.", Tone.Ok)
-            state.readDone -> Banner("The receipt could not be read. Type the values from the paper.", Tone.Warn)
+                ).joinToString(" · ")), Tone.Ok)
+            state.readDone -> Banner(stringResource(R.string.receipt_unreadable), Tone.Warn)
         }
-        if (state.photoPath == null) PlainButton("No photo? Type it in instead") { state.noPhoto = true; state.usedOn = "" }
+        if (state.photoPath == null) PlainButton(stringResource(R.string.receipt_no_photo)) { state.noPhoto = true; state.usedOn = "" }
     }
 }

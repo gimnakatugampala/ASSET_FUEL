@@ -57,6 +57,6 @@ object Icons {
 }
 
 @Composable
-fun AfIcon(name: String, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
-    Icon(imageVector = Icons.get(name), contentDescription = null, tint = tint, modifier = modifier.size(size))
+fun AfIcon(name: String, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier, description: String? = null) {
+    Icon(imageVector = Icons.get(name), contentDescription = description, tint = tint, modifier = modifier.size(size))
 }
