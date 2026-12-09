@@ -41,6 +41,7 @@ RULES = {
     "transit_overdue": "Purchase not received",
     "meter_gap": "Pump meter differs from slips",
     "count_overdue": "Stock count overdue",
+    "barrel_lost": "Barrel reported lost",
 }
 
 FINGERPRINT_DISTANCE = 6  # of 64 bits: the same paper photographed again still matches

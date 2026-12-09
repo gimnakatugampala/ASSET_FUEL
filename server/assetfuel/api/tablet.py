@@ -17,8 +17,8 @@ from .. import alerts, serialize
 from ..config import settings
 from ..db import get_db
 from ..deps import current_device
-from ..ledger import (all_settings, audit, content_hash, ms_to_dt, next_revision, store_stock_ml)
-from ..models import (Asset, CorrectionRequest, Device, EnrollCode, Location, MeterReading, Movement, Photo, Reprint,
+from ..ledger import (all_settings, audit, content_hash, ms_to_dt, next_revision, store_stock_ml, touch)
+from ..models import (BARREL_STATUSES, Asset, Barrel, BarrelEvent, CorrectionRequest, Device, EnrollCode, Location, MeterReading, Movement, Photo, Reprint,
                       Signature, Station, StockCount, Store, User)
 from ..security import new_device_token, token_hash
 
@@ -97,6 +97,16 @@ class MeterIn(BaseModel):
     recorded_by: str | None = None
 
 
+class BarrelEventIn(BaseModel):
+    id: str
+    barrel_id: str
+    status: str
+    site_code: str | None = None
+    note: str = Field(default="", max_length=250)
+    occurred_at: int
+    recorded_by: str | None = None
+
+
 class CorrectionIn(BaseModel):
     id: str
     movement_id: str
@@ -120,6 +130,7 @@ class SyncIn(BaseModel):
     corrections: list[CorrectionIn] = Field(default_factory=list, max_length=50)
     reprints: list[ReprintIn] = Field(default_factory=list, max_length=200)
     meters: list[MeterIn] = Field(default_factory=list, max_length=50)
+    barrel_events: list[BarrelEventIn] = Field(default_factory=list, max_length=200)
 
 
 class Rejected(Exception):
@@ -388,6 +399,45 @@ def _accept_meter(db: Session, device: Device, data: MeterIn) -> None:
     alerts.check_meter(db, r)
 
 
+def _accept_barrel_event(db: Session, device: Device, data: BarrelEventIn) -> None:
+    _check_id(data.id)
+    digest = content_hash(data.model_dump())
+    existing = db.get(BarrelEvent, data.id)
+    if existing is not None:
+        if existing.content_hash != digest:
+            raise Rejected("This barrel change was already uploaded with different details")
+        return
+    barrel = db.get(Barrel, data.barrel_id)
+    if barrel is None or barrel.store_id not in {t.id for t in tanks(db, device)}:
+        raise Rejected("This barrel belongs to another location")
+    if data.status not in BARREL_STATUSES or data.status == "disposed":
+        raise Rejected("Unknown barrel status")
+    if barrel.status in ("lost", "disposed"):
+        raise Rejected(f"{barrel.code} is already {barrel.status.replace('_', ' ')}")
+    site = None
+    if data.site_code:
+        site = db.get(Location, data.site_code.upper())
+        if site is None:
+            raise Rejected("Unknown site")
+    if data.status == "lost" and not data.note.strip():
+        raise Rejected("Give a reason for a lost barrel")
+    user = _user(db, data.recorded_by, device.store)
+    e = BarrelEvent(id=data.id, barrel_id=barrel.id, from_status=barrel.status, to_status=data.status,
+                    site_code=site.code if site else None, note=data.note.strip(), recorded_by=user.id if user else None,
+                    device_id=device.id, occurred_at=ms_to_dt(data.occurred_at), content_hash=digest,
+                    state="pending" if data.status == "lost" else "applied")
+    db.add(e)
+    if e.state == "applied":
+        barrel.status = data.status
+        barrel.site_code = site.code if site else (None if data.status in ("at_station", "empty") else barrel.site_code)
+        touch(db, barrel)
+    db.flush()
+    if e.state == "pending":
+        alerts.raise_alert(db, "barrel_lost", "medium", f"{barrel.code} reported lost",
+                           f"Reported by {user.name if user else 'the tablet'}: {e.note}. Fuel stock is not changed. "
+                           "Approve or reject it from the barrel page.", e.id, barrel_id=barrel.id, store_id=barrel.store_id)
+
+
 def _apply(db: Session, fn, device: Device, item, accepted: list, rejected: list) -> None:
     savepoint = db.begin_nested()
     try:
@@ -413,6 +463,8 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         _apply(db, _accept_reprint, device, item, accepted, rejected)
     for item in sorted(body.meters, key=lambda x: x.occurred_at):
         _apply(db, _accept_meter, device, item, accepted, rejected)
+    for item in sorted(body.barrel_events, key=lambda x: x.occurred_at):
+        _apply(db, _accept_barrel_event, device, item, accepted, rejected)
     db.commit()
 
     cursor = body.cursor
@@ -432,8 +484,9 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
                              .where(CorrectionRequest.revision > cursor, Movement.store_id.in_(tank_ids))).all()
     meters = db.scalars(select(MeterReading).where(MeterReading.revision > cursor, MeterReading.store_id.in_(tank_ids))
                         .order_by(MeterReading.occurred_at)).all()
-    revisions = [cursor] + [r.revision for group in (assets, locations, stations, keepers, movements, counts, corrections, meters)
-                            for r in group]
+    barrels = db.scalars(select(Barrel).where(Barrel.revision > cursor, Barrel.store_id.in_(tank_ids))).all()
+    revisions = [cursor] + [r.revision for group in (assets, locations, stations, keepers, movements, counts, corrections, meters,
+                                                     barrels) for r in group]
     more = len(movements) == 500
     new_cursor = max(revisions) if not more else movements[-1].revision
     names = {u.id: u.name for u in db.scalars(select(User).where(User.role == "storekeeper"))}
@@ -445,6 +498,7 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
         "store": serialize.store(store, store_stock_ml(db, store.id)),
         "tanks": [serialize.store(t, store_stock_ml(db, t.id)) for t in tank_list],
         "meters": [serialize.meter(r) for r in meters],
+        "barrels": [serialize.barrel(b) for b in barrels],
         "assets": [serialize.asset(a) for a in assets],
         "locations": [serialize.location(l) for l in locations],
         "stations": [serialize.station(s) for s in stations],

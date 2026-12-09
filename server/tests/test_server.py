@@ -612,3 +612,33 @@ def test_transfer_on_the_way_then_received_with_loss(client, setup, admin):
     # The main store cannot receive its own transfer, and it cannot be received twice.
     again = dict(got, id=uid(), slip_no="GRN-VIC-A00002")
     assert "already received" in client.post("/api/v1/tablet/sync", headers=tab2, json={"cursor": 0, "movements": [again]}).json()["rejected"][0]["reason"]
+
+
+# ---------------------------------------------------------------- barrel register
+
+def test_barrel_register_status_and_loss_approval(client, setup, admin):
+    store_id = setup["store"]["id"]
+    made = client.post("/api/v1/admin/barrels", headers=admin, json={"store_id": store_id, "count": 2}).json()
+    assert [b["code"] for b in made] == ["AF-B-000001", "AF-B-000002"] and made[0]["status"] == "at_station"
+    pdf = client.post("/api/v1/admin/barrels/labels.pdf", headers=admin, json={"barrel_ids": [b["id"] for b in made]})
+    assert pdf.content.startswith(b"%PDF")
+    first = sync(client, setup)
+    assert {b["code"] for b in first["barrels"]} == {"AF-B-000001", "AF-B-000002"}
+    assert first["store"]["barrel_mode"] == "tracked"
+    b1, b2 = made
+    ev = lambda barrel, status, **kw: {"id": uid(), "barrel_id": barrel["id"], "status": status, "occurred_at": at(1),
+                                       "recorded_by": setup["keeper"]["id"], **kw}
+    out = sync(client, setup, barrel_events=[ev(b1, "at_site", site_code="VIC01"), ev(b2, "lost")])
+    assert len(out["accepted"]) == 1 and "reason" in out["rejected"][0]["reason"]
+    lost = ev(b2, "lost", note="Not found after unloading at Victoria")
+    sync(client, setup, barrel_events=[lost])
+    detail = client.get(f"/api/v1/admin/barrels/{b2['id']}", headers=admin).json()
+    assert detail["barrel"]["status"] == "at_station" and detail["events"][0]["state"] == "pending"
+    assert len(_alerts(client, admin, "barrel_lost")) == 1
+    before = stock(client, admin)
+    r = client.post(f"/api/v1/admin/barrel-events/{lost['id']}/approve", headers=admin, json={"note": "Written off"})
+    assert r.json()["status"] == "lost" and stock(client, admin) == before  # packaging only, fuel unchanged
+    assert _alerts(client, admin, "barrel_lost") == []
+    listed = {b["code"]: b for b in client.get(f"/api/v1/admin/barrels?store_id={store_id}", headers=admin).json()}
+    assert listed["AF-B-000001"]["status"] == "at_site" and listed["AF-B-000001"]["site_code"] == "VIC01"
+    assert "already lost" in sync(client, setup, barrel_events=[ev(b2, "empty")])["rejected"][0]["reason"]
