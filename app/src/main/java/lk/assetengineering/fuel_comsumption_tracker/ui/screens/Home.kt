@@ -76,6 +76,12 @@ fun HomeScreen(tablet: Tablet, nav: Nav, actions: Actions) {
                 )
             }
             MeterDue(tablet) { nav.go(Route.Meter(it.id)) }
+            for (ask in remember(tablet.version) { tablet.db.photoRequests() }) {
+                Card(Modifier.fillMaxWidth(), color = AF.Warn, onClick = { nav.go(Route.AddPhoto(ask.movementId)) }) {
+                    Text("Photo needed · ${ask.slipNo}", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = AF.WarnInk)
+                    Text("${ask.note.ifBlank { "The admin asked for a photo of this receipt." }} Tap to add it.", fontSize = 15.sp, color = AF.Ink)
+                }
+            }
             val transit = remember(tablet.version) { tablet.tanks.flatMap { tablet.db.inTransit(it.id) } }
             if (transit.isNotEmpty()) Card(Modifier.fillMaxWidth(), color = AF.Mint, onClick = { nav.go(Route.Receive) }) {
                 Text("In transit · ${Fuel.litresWithUnit(transit.sumOf { it.litresMl })}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)

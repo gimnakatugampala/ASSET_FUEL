@@ -47,7 +47,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         if (oldVersion < 4) addMeterTable(db)
     }
 
-    /** Version 4: pump meter readings of each tank, transfers between stores, and the barrel register. */
+    /** Version 4: pump meter readings of each tank, transfers between stores, the barrel register, photos added later. */
     private fun addMeterTable(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE meter(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, reading_ml INTEGER NOT NULL,
             occurred_at INTEGER NOT NULL, note TEXT NOT NULL, pending INTEGER NOT NULL)""")
@@ -55,6 +55,10 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         db.execSQL("ALTER TABLE movement ADD COLUMN dest_store_id TEXT")
         db.execSQL("""CREATE TABLE barrel(id TEXT PRIMARY KEY, code TEXT NOT NULL, store_id TEXT NOT NULL, status TEXT NOT NULL,
             site_code TEXT)""")
+        db.execSQL("""CREATE TABLE evidence(id TEXT PRIMARY KEY, movement_id TEXT NOT NULL, photo_path TEXT, photo_pending INTEGER NOT NULL,
+            note TEXT NOT NULL, occurred_at INTEGER NOT NULL)""")
+        db.execSQL("""CREATE TABLE evidence_request(id TEXT PRIMARY KEY, movement_id TEXT NOT NULL, slip_no TEXT NOT NULL,
+            note TEXT NOT NULL, status TEXT NOT NULL)""")
     }
 
     /** Version 3: station receipt details, what the camera read, purchases in transit. */
@@ -104,7 +108,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
     /** Wipes everything, for a tablet that is set up again for another store. */
     fun reset() {
         val db = writableDatabase
-        for (table in listOf("kv", "asset", "site", "station", "keeper", "movement", "stock_count", "correction", "outbox", "meter", "barrel")) {
+        for (table in listOf("kv", "asset", "site", "station", "keeper", "movement", "stock_count", "correction", "outbox", "meter", "barrel", "evidence", "evidence_request")) {
             db.delete(table, null, null)
         }
     }
@@ -166,6 +170,15 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                         put("id", c.getString("id")); put("slip_no", c.getString("slip_no")); put("expected_ml", c.getLong("expected_ml"))
                         put("counted_ml", c.getLong("counted_ml")); put("status", c.optString("status")); put("occurred_at", c.getLong("occurred_at"))
                         put("pending", 0)
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            data.optJSONArray("evidence_requests")?.let { list ->
+                for (i in 0 until list.length()) {
+                    val r = list.getJSONObject(i)
+                    db.insertWithOnConflict("evidence_request", null, ContentValues().apply {
+                        put("id", r.getString("id")); put("movement_id", r.getString("movement_id"))
+                        put("slip_no", r.optString("slip_no")); put("note", r.optString("note")); put("status", r.optString("status", "open"))
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
             }
@@ -353,6 +366,40 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         } finally {
             db.endTransaction()
         }
+    }
+
+    /** Photos the admin asked for and that this tablet has not sent yet. */
+    fun photoRequests(): List<PhotoRequest> = query(
+        "SELECT * FROM evidence_request WHERE status='open' AND movement_id NOT IN (SELECT movement_id FROM evidence) ORDER BY rowid") {
+        PhotoRequest(it.str("id")!!, it.str("movement_id")!!, it.str("slip_no") ?: "", it.str("note") ?: "")
+    }
+
+    fun evidenceCount(movementId: String): Int = readableDatabase.rawQuery("SELECT count(*) FROM evidence WHERE movement_id=?",
+        arrayOf(movementId)).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    fun saveEvidence(id: String, movementId: String, photoPath: String, note: String, time: Long, upload: JSONObject) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("evidence", null, ContentValues().apply {
+                put("id", id); put("movement_id", movementId); put("photo_path", photoPath); put("photo_pending", 1)
+                put("note", note); put("occurred_at", time)
+            })
+            outbox(db, id, "evidence", upload)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Photos added later whose record the server already accepted. */
+    fun evidencePhotosToUpload(): List<Pair<String, String?>> = query(
+        "SELECT id, photo_path FROM evidence WHERE photo_pending=1 AND id NOT IN (SELECT id FROM outbox)") {
+        Pair(it.str("id")!!, it.str("photo_path"))
+    }
+
+    fun markEvidencePhotoUploaded(id: String) {
+        writableDatabase.execSQL("UPDATE evidence SET photo_pending=0 WHERE id=?", arrayOf(id))
     }
 
     fun meters(storeId: String, limit: Int = 20): List<MeterInfo> =

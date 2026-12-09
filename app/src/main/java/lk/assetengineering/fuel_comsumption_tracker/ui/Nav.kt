@@ -47,6 +47,7 @@ sealed interface Route {
     data object Slips : Route
     data class Slip(val movementId: String) : Route
     data class Fix(val movementId: String) : Route
+    data class AddPhoto(val movementId: String) : Route
     data class History(val asset: Asset) : Route
     data object Settings : Route
 }

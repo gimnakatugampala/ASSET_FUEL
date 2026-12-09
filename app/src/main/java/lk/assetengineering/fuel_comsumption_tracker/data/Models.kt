@@ -21,6 +21,9 @@ object BarrelStatus {
         ?: if (status == "disposed") "Disposed" else status
 }
 
+/** The admin asked for a (clearer) photo of a saved slip. */
+data class PhotoRequest(val id: String, val movementId: String, val slipNo: String, val note: String)
+
 /** A pump meter reading of one tank. */
 data class MeterInfo(val id: String, val storeId: String, val readingMl: Long, val occurredAt: Long, val note: String, val pending: Int)
 
