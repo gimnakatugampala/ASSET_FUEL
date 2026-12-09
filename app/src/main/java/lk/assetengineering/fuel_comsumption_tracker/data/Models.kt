@@ -24,6 +24,10 @@ object BarrelStatus {
 /** The admin asked for a (clearer) photo of a saved slip. */
 data class PhotoRequest(val id: String, val movementId: String, val slipNo: String, val note: String)
 
+/** An open Business Central purchase order line for diesel: a delivery the office is expecting. */
+data class PurchaseOrder(val id: String, val documentNo: String, val storeId: String?, val outstandingMl: Long,
+                         val expectedDate: String, val vendor: String)
+
 /** A pump meter reading of one tank. */
 data class MeterInfo(val id: String, val storeId: String, val readingMl: Long, val occurredAt: Long, val note: String, val pending: Int)
 

@@ -248,7 +248,9 @@ fun PurchaseScreen(tablet: Tablet, nav: Nav, actions: Actions) {
 @Composable
 fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
     val expectedList = remember(tablet.version) { tablet.tanks.flatMap { tablet.db.inTransit(it.id) } }
+    val orders = remember(tablet.version) { tablet.db.purchaseOrders(tablet.tanks.map { it.id }) }
     var purchaseId by rememberSaveable { mutableStateOf<String?>(null) }
+    var orderId by rememberSaveable { mutableStateOf<String?>(null) }
     var text by rememberSaveable { mutableStateOf("") }
     var reference by rememberSaveable { mutableStateOf("") }
     var expected by rememberSaveable { mutableStateOf("") }
@@ -279,6 +281,23 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                             onClick = { purchaseId = if (purchaseId == p.id) null else p.id }) {}
                     }
                     Hint(if (purchase == null) "Tap the delivery that arrived, or record another delivery below." else "Count the litres that arrived.")
+                }
+                if (purchase == null && orders.isNotEmpty()) {
+                    Hint("Purchase orders from the office")
+                    for (o in orders) {
+                        ListRow("receipt", "PO ${o.documentNo} · ${Fuel.litresWithUnit(o.outstandingMl)} to come",
+                            listOfNotNull(if (tablet.manyTanks) "for ${tablet.storeCode(o.storeId)}" else null,
+                                o.vendor.takeIf { it.isNotBlank() }, o.expectedDate.takeIf { it.isNotBlank() }?.let { "expected $it" })
+                                .joinToString(" · "), selected = o.id == orderId,
+                            onClick = {
+                                if (orderId == o.id) {
+                                    orderId = null; reference = ""; expected = ""
+                                } else {
+                                    orderId = o.id; reference = o.documentNo; expected = keypadText(o.outstandingMl)
+                                    o.storeId?.let { id -> if (tablet.tanks.any { it.id == id }) tablet.chooseTank(id) }
+                                }
+                            }) {}
+                    }
                 }
                 if (purchase == null) TankPicker(tablet, actions, "Into tank")
                 Hint("Count what actually went into the tank or barrels.")

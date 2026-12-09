@@ -12,7 +12,7 @@ import org.json.JSONObject
  * machines, sites, stations and storekeepers, this store's slips, and an outbox of
  * entries not yet on the server. Nothing saved here is ever edited by the storekeeper.
  */
-class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 4) {
+class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -39,12 +39,20 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             reason TEXT NOT NULL, status TEXT NOT NULL, decision_note TEXT NOT NULL, pending INTEGER NOT NULL)""")
         db.execSQL("CREATE TABLE outbox(id TEXT PRIMARY KEY, type TEXT NOT NULL, json TEXT NOT NULL, created_at INTEGER NOT NULL)")
         addMeterTable(db)
+        addPurchaseOrderTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addSignoffColumns(db)
         if (oldVersion < 3) addReceiptColumns(db)
         if (oldVersion < 4) addMeterTable(db)
+        if (oldVersion < 5) addPurchaseOrderTable(db)
+    }
+
+    /** Version 5: open Business Central purchase orders for diesel, shown under Add fuel. */
+    private fun addPurchaseOrderTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE po(id TEXT PRIMARY KEY, document_no TEXT NOT NULL, store_id TEXT, outstanding_ml INTEGER NOT NULL,
+            expected_date TEXT NOT NULL, vendor TEXT NOT NULL, status TEXT NOT NULL)""")
     }
 
     /** Version 4: pump meter readings of each tank, transfers between stores, the barrel register, photos added later. */
@@ -108,7 +116,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
     /** Wipes everything, for a tablet that is set up again for another store. */
     fun reset() {
         val db = writableDatabase
-        for (table in listOf("kv", "asset", "site", "station", "keeper", "movement", "stock_count", "correction", "outbox", "meter", "barrel", "evidence", "evidence_request")) {
+        for (table in listOf("kv", "asset", "site", "station", "keeper", "movement", "stock_count", "correction", "outbox", "meter", "barrel", "evidence", "evidence_request", "po")) {
             db.delete(table, null, null)
         }
     }
@@ -179,6 +187,17 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                     db.insertWithOnConflict("evidence_request", null, ContentValues().apply {
                         put("id", r.getString("id")); put("movement_id", r.getString("movement_id"))
                         put("slip_no", r.optString("slip_no")); put("note", r.optString("note")); put("status", r.optString("status", "open"))
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            data.optJSONArray("expected_deliveries")?.let { list ->
+                for (i in 0 until list.length()) {
+                    val d = list.getJSONObject(i)
+                    db.insertWithOnConflict("po", null, ContentValues().apply {
+                        put("id", d.getString("id")); put("document_no", d.getString("document_no"))
+                        put("store_id", if (d.isNull("store_id")) null else d.optString("store_id"))
+                        put("outstanding_ml", d.optLong("outstanding_ml")); put("expected_date", d.optString("expected_date"))
+                        put("vendor", d.optString("vendor")); put("status", d.optString("status", "open"))
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
             }
@@ -372,6 +391,14 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             db.endTransaction()
         }
     }
+
+    /** Open purchase orders for these tanks that no slip on this tablet has used yet. */
+    fun purchaseOrders(storeIds: List<String>): List<PurchaseOrder> = query(
+        "SELECT * FROM po WHERE status='open' AND upper(document_no) NOT IN " +
+            "(SELECT upper(reference) FROM movement WHERE kind='receipt') ORDER BY expected_date, document_no") {
+        PurchaseOrder(it.str("id")!!, it.str("document_no")!!, it.str("store_id"), it.getLong(it.getColumnIndexOrThrow("outstanding_ml")),
+            it.str("expected_date") ?: "", it.str("vendor") ?: "")
+    }.filter { it.storeId in storeIds }
 
     /** Photos the admin asked for and that this tablet has not sent yet. */
     fun photoRequests(): List<PhotoRequest> = query(
