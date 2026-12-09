@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .ledger import get_setting, litres, setting_float, store_stock_ml
-from .models import Alert, Asset, BcEntry, CorrectionRequest, Movement, Photo, Reprint, StockCount, Store, User
+from .models import (Alert, Asset, BcEntry, CorrectionRequest, MeterReading, Movement, Photo, Reprint, StockCount, Store,
+                     User)
 
 RULES = {
     "tank_exceeded": "Too much for the tank",
@@ -38,6 +39,7 @@ RULES = {
     "photo_reused": "Photo already used",
     "transit_loss": "Loss in transit",
     "transit_overdue": "Purchase not received",
+    "meter_gap": "Pump meter differs from slips",
 }
 
 FINGERPRINT_DISTANCE = 6  # of 64 bits: the same paper photographed again still matches
@@ -235,6 +237,34 @@ def check_count(db: Session, c: StockCount) -> None:
     raise_alert(db, "count_gap", severity, f"{c.store.code}: stock {litres(abs(diff))} L {word}",
                 f"Counted {litres(c.counted_ml)} L, recorded {litres(c.expected_ml)} L. Count {c.slip_no}.",
                 c.id, count_id=c.id, store_id=c.store_id)
+
+
+def check_meter(db: Session, r: MeterReading) -> None:
+    """Litres the pump meter moved since the last reading against the litres on slips issued from that tank."""
+    prev = db.scalars(select(MeterReading).where(MeterReading.store_id == r.store_id, MeterReading.id != r.id,
+                                                 MeterReading.occurred_at <= r.occurred_at)
+                      .order_by(MeterReading.occurred_at.desc()).limit(1)).first()
+    if prev is None:
+        return
+    code = r.store.code
+    when = _local(r.occurred_at).strftime("%d %b %H:%M")
+    if r.reading_ml < prev.reading_ml:
+        raise_alert(db, "meter_gap", "high", f"{code}: pump meter went backwards",
+                    f"Read {litres(r.reading_ml)} L at {when}, but {litres(prev.reading_ml)} L earlier. "
+                    "Check the reading, or note it if the meter was replaced.", f"back:{r.id}", store_id=r.store_id)
+        return
+    pumped = r.reading_ml - prev.reading_ml
+    slips = -(db.scalar(select(func.coalesce(func.sum(Movement.store_delta_ml), 0)).where(
+        Movement.store_id == r.store_id, Movement.kind == "issue",
+        Movement.occurred_at > prev.occurred_at, Movement.occurred_at <= r.occurred_at)) or 0)
+    gap = pumped - slips
+    if abs(gap) <= setting_float(db, "meter_gap_litres") * 1000:
+        return
+    word = "more than" if gap > 0 else "less than"
+    severity = "high" if gap > 0 else "medium"
+    raise_alert(db, "meter_gap", severity, f"{code}: pump gave {litres(abs(gap))} L {word} the slips",
+                f"Meter moved {litres(pumped)} L between {_local(prev.occurred_at).strftime('%d %b %H:%M')} and {when}; "
+                f"slips from this tank add up to {litres(slips)} L.", f"gap:{r.id}", store_id=r.store_id)
 
 
 def check_correction(db: Session, cr: CorrectionRequest) -> None:

@@ -32,13 +32,29 @@ def _qr_image(text: str) -> ImageReader:
 
 
 def label_sheet(assets: list[Asset]) -> bytes:
+    """Vehicle and machine labels. The QR holds the asset code (AF-V-000123)."""
+    items = []
+    for asset in assets:
+        kind = "Vehicle" if asset.kind == "vehicle" else "Machine"
+        owner = "Company" if asset.ownership == "company" else f"Rented{' · ' + asset.rental_supplier[:16] if asset.rental_supplier else ''}"
+        items.append((asset.code, asset.plate[:18], f"{asset.asset_type or kind} · {owner}", f"{asset.code} · Asset Fuel"))
+    return _sheet(items, "No assets selected")
+
+
+def tank_sheet(stores) -> bytes:
+    """Tank labels, stuck on the tank or its pump. The QR holds TANK:<store code>."""
+    items = [(f"TANK:{s.code}", s.code[:18], f"{s.fuel} tank · {s.name[:28]}", f"{s.location_code} · Asset Fuel") for s in stores]
+    return _sheet(items, "No tanks selected")
+
+
+def _sheet(items: list[tuple[str, str, str, str]], empty: str) -> bytes:
     out = io.BytesIO()
     pdf = canvas.Canvas(out, pagesize=A4)
     pdf.setTitle("Asset Fuel QR labels")
     width, height = A4
     left = (width - (COLUMNS * LABEL + (COLUMNS - 1) * GAP)) / 2
     top = height - (height - (ROWS * LABEL + (ROWS - 1) * GAP)) / 2
-    for index, asset in enumerate(assets):
+    for index, (contents, title, line1, line2) in enumerate(items):
         slot = index % (COLUMNS * ROWS)
         if index and slot == 0:
             pdf.showPage()
@@ -50,16 +66,14 @@ def label_sheet(assets: list[Asset]) -> bytes:
         pdf.rect(x, y, LABEL, LABEL)  # cut line
         pdf.setDash()
         qr_size = 3.9 * cm
-        pdf.drawImage(_qr_image(asset.code), x + (LABEL - qr_size) / 2, y + LABEL - qr_size - 0.2 * cm, qr_size, qr_size)
+        pdf.drawImage(_qr_image(contents), x + (LABEL - qr_size) / 2, y + LABEL - qr_size - 0.2 * cm, qr_size, qr_size)
         pdf.setFont("Helvetica-Bold", 14)
-        pdf.drawCentredString(x + LABEL / 2, y + 1.25 * cm, asset.plate[:18])
+        pdf.drawCentredString(x + LABEL / 2, y + 1.25 * cm, title)
         pdf.setFont("Helvetica", 8)
-        kind = "Vehicle" if asset.kind == "vehicle" else "Machine"
-        owner = "Company" if asset.ownership == "company" else f"Rented{' · ' + asset.rental_supplier[:16] if asset.rental_supplier else ''}"
-        pdf.drawCentredString(x + LABEL / 2, y + 0.75 * cm, f"{asset.asset_type or kind} · {owner}")
+        pdf.drawCentredString(x + LABEL / 2, y + 0.75 * cm, line1)
         pdf.setFont("Helvetica", 7)
-        pdf.drawCentredString(x + LABEL / 2, y + 0.3 * cm, f"{asset.code} · Asset Fuel")
-    if not assets:
-        pdf.drawString(2 * cm, height - 2 * cm, "No assets selected")
+        pdf.drawCentredString(x + LABEL / 2, y + 0.3 * cm, line2)
+    if not items:
+        pdf.drawString(2 * cm, height - 2 * cm, empty)
     pdf.save()
     return out.getvalue()
