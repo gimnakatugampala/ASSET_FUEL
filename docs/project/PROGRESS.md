@@ -2,6 +2,11 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22`.
 
+## 2026-12-09 (evening)
+- Filling station logins removed (the stations are not the company's). Station receipts stay captured on the tablet.
+- Barrel refills as one batch per trip with numbered seals, an arrival count, seal check and random dip checks (see DECISIONS).
+- Demo: `seed-demo`, the server can serve the admin app, and the demo runs on the user's PC (AssetFuelDemo folder).
+
 ## 2026-12-09 (later)
 - Evidence history: photos added later, photo requests from the admin, evidence review. Work site on Give fuel. Reports by type, ownership, rental supplier and work site, with km/L and L/h where readings support it. Station statement upload and check.
 - Business Central: open purchase orders on the tablet's Add fuel, and draft GIN/GRN journal lines. Both are built and tested against a fake BC, and both stay off until the BC pages are published and IT agrees (see server/README.md).

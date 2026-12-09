@@ -422,6 +422,36 @@ def po_line(doc, line, litres, location="KDW-FUEL1", date_="2026-12-10"):
             "Expected_Receipt_Date": date_}
 
 
+def test_barrel_batch_with_seals_and_arrival_check(client, setup, admin):
+    base = {"kind": "purchase", "station_id": setup["station"]["id"], "recorded_by": setup["keeper"]["id"],
+            "barrel_count": 10, "barrel_size_ml": 200_000}
+    over = dict(base, id=uid(), slip_no="TR-KDW-A00011", occurred_at=at(6), litres_ml=2_100_000, reference="R-1",
+                seal_from="S-501", seal_to="S-510")                       # 2,100 L into 10 x 200 L
+    unsealed = dict(base, id=uid(), slip_no="TR-KDW-A00012", occurred_at=at(5), litres_ml=1_900_000, reference="R-2")
+    wrong = dict(base, id=uid(), slip_no="TR-KDW-A00013", occurred_at=at(4), litres_ml=1_950_000, reference="R-3",
+                 seal_from="S-601", seal_to="S-612")                      # 12 seals for 10 barrels
+    good = dict(base, id=uid(), slip_no="TR-KDW-A00014", occurred_at=at(3), litres_ml=1_980_000, reference="R-4",
+                seal_from="s-701", seal_to="s-710")
+    assert len(sync(client, setup, movements=[over, unsealed, wrong, good])["accepted"]) == 4
+    assert [a["movement_id"] for a in _alerts(client, admin, "barrels_overfilled")] == [over["id"]]
+    assert [a["movement_id"] for a in _alerts(client, admin, "no_seals")] == [unsealed["id"]]
+    assert [a["movement_id"] for a in _alerts(client, admin, "seal_range")] == [wrong["id"]]
+    # Arrival: the barrel count and seal check are required for a barrel batch.
+    arrival = {"id": uid(), "kind": "receipt", "slip_no": "GRN-KDW-A00011", "occurred_at": at(1), "litres_ml": 1_760_000,
+               "purchase_id": good["id"], "recorded_by": setup["keeper"]["id"]}
+    assert "Count the barrels" in sync(client, setup, movements=[arrival])["rejected"][0]["reason"]
+    arrival.update(barrels_arrived=9, seals_ok=False, seal_note="S-704 broken",
+                   dips=[{"seal": "s-702", "litres_ml": 198_000}, {"seal": "S-708", "litres_ml": 185_000}])
+    assert sync(client, setup, movements=[arrival])["accepted"] == [arrival["id"]]
+    assert _alerts(client, admin, "barrels_missing")[0]["severity"] == "high"
+    assert "S-704 broken" in _alerts(client, admin, "seal_broken")[0]["detail"]
+    short = _alerts(client, admin, "dip_short")
+    assert len(short) == 1 and "S-708" in short[0]["detail"] and "S-702" not in short[0]["detail"]  # average 198 L
+    detail = client.get(f"/api/v1/admin/movements/{arrival['id']}", headers=admin).json()
+    assert detail["movement"]["barrels_arrived"] == 9 and detail["movement"]["dips"][0]["seal"] == "S-702"
+    assert sync(client, setup)["settings"]["dip_checks"] == "3"
+
+
 def test_bc_open_purchase_orders_reach_the_tablet_and_close(client, setup, admin, monkeypatch):
     monkeypatch.setattr(bc.settings, "bc_odata_base", "https://bc.example/x")
     monkeypatch.setattr(bc.settings, "bc_purchase_lines_service", "AF_PurchaseLines")

@@ -94,6 +94,9 @@ class Tablet private constructor(context: Context) {
     /** Tablet time corrected by the server clock, so a wrong tablet clock does not spoil slips. */
     fun now(): Long = System.currentTimeMillis() + db.getLong("clock_offset")
 
+    /** How many barrels to dip-check when a barrel batch arrives (admin setting). */
+    fun dipChecks(): Int = db.get("dip_checks")?.toIntOrNull()?.coerceIn(0, 10) ?: 3
+
     fun quickLitres(): List<Int> = (db.get("quick_litres") ?: "20,40,60,80,100,200")
         .split(",").mapNotNull { it.trim().toDoubleOrNull()?.toInt() }.filter { it > 0 }.take(8)
 
@@ -165,7 +168,7 @@ class Tablet private constructor(context: Context) {
     }
 
     fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?, signoff: Signoff,
-                evidence: Evidence = Evidence.NONE, purchase: Movement? = null): Movement {
+                evidence: Evidence = Evidence.NONE, purchase: Movement? = null, arrival: BarrelArrival? = null): Movement {
         // A purchase or transfer is received into the tank it was sent to.
         val t = purchase?.goingTo?.let { p -> tanks.firstOrNull { it.id == p } } ?: currentTank()
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("receipt", t)
@@ -174,7 +177,11 @@ class Tablet private constructor(context: Context) {
             storeId = t.id)
         val m = saveSigned(draft.copy(purchaseId = purchase?.id), signoff, base("receipt", id, slip, litresMl, time).put("store_id", t.id)
             .put("reference", reference.trim()).put("expected_ml", expectedMl ?: JSONObject.NULL)
-            .put("purchase_id", purchase?.id ?: JSONObject.NULL), evidence)
+            .put("purchase_id", purchase?.id ?: JSONObject.NULL).also { up ->
+                if (arrival != null) up.put("barrels_arrived", arrival.barrels).put("seals_ok", arrival.sealsOk)
+                    .put("seal_note", arrival.sealNote.trim())
+                    .put("dips", JSONArray(arrival.dips.map { (seal, ml) -> JSONObject().put("seal", seal).put("litres_ml", ml) }))
+            }, evidence)
         changed()
         return m
     }
@@ -226,13 +233,17 @@ class Tablet private constructor(context: Context) {
 
     /** Fuel bought at a station into barrels for a store. It is in transit, not in stock, until that store receives it. */
     fun purchase(station: Station, destination: StoreRef, litresMl: Long, receiptNo: String, note: String, photo: File?,
-                 signoff: Signoff, evidence: Evidence): Movement {
+                 signoff: Signoff, evidence: Evidence, batch: BarrelBatch? = null): Movement {
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("purchase")
         val draft = Movement(id, "purchase", slip, null, null, null, null, null, null, station.id, station.label, litresMl, 0,
             null, null, receiptNo.trim(), "", note.trim(), "", false, keeper?.id, keeper?.name, time, "not_needed", false, 1, null,
-            photo?.path, false, storeId = destination.id)
-        val m = saveSigned(draft, signoff, base("purchase", id, slip, litresMl, time).put("station_id", station.id)
-            .put("reference", receiptNo.trim()).put("note", note.trim()).put("dest_store_id", destination.id), evidence)
+            photo?.path, false, storeId = destination.id, barrelCount = batch?.count, barrelSizeMl = batch?.sizeMl,
+            sealFrom = batch?.sealFrom?.trim()?.uppercase() ?: "", sealTo = batch?.sealTo?.trim()?.uppercase() ?: "")
+        val upload = base("purchase", id, slip, litresMl, time).put("station_id", station.id)
+            .put("reference", receiptNo.trim()).put("note", note.trim()).put("dest_store_id", destination.id)
+        if (batch != null) upload.put("barrel_count", batch.count).put("barrel_size_ml", batch.sizeMl)
+            .put("seal_from", draft.sealFrom).put("seal_to", draft.sealTo)
+        val m = saveSigned(draft, signoff, upload, evidence)
         changed()
         return m
     }

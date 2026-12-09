@@ -30,7 +30,9 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "transit_hours": "24",
     "meter_gap_litres": "5",
     "count_days": "7",
-    "sensor_gap_litres": "30",  # tank level sensor vs slips
+    "sensor_gap_litres": "30",
+    "dip_checks": "3",  # barrels the tablet picks at random to dip when a barrel batch arrives
+    "dip_short_litres": "5",  # a dipped barrel this much below the batch average raises an alert  # tank level sensor vs slips
     "slip_company_name": "ASSET ENGINEERING (PRIVATE) LIMITED",
     "slip_company_address": "No.34, Ward Place, Colombo 07, Sri Lanka.",
 }

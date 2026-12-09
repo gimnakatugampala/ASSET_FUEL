@@ -1,6 +1,8 @@
 """Turn rows into JSON for the tablet and the admin app."""
 from __future__ import annotations
 
+import json
+
 from .ledger import dt_to_ms
 from .models import Alert, Asset, BcEntry, CorrectionRequest, Location, Movement, StockCount, Station, Store, User
 
@@ -64,6 +66,9 @@ def movement(m: Movement, names: dict[str, str] | None = None) -> dict:
         "no_photo_reason": m.no_photo_reason, "photo_fingerprint": m.photo_fingerprint, "purchase_id": m.purchase_id, "work_site_code": m.work_site_code,
         "evidence_reviewed_at": dt_to_ms(m.evidence_reviewed_at) if m.evidence_reviewed_at else None,
         "dest_store_id": m.dest_store_id, "dest_store_code": m.dest_store.code if m.dest_store else None,
+        "barrel_count": m.barrel_count, "barrel_size_ml": m.barrel_size_ml, "seal_from": m.seal_from, "seal_to": m.seal_to,
+        "barrels_arrived": m.barrels_arrived, "seals_ok": m.seals_ok, "seal_note": m.seal_note,
+        "dips": json.loads(m.dips) if m.dips else [],
     }
 
 

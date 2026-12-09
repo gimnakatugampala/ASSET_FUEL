@@ -154,6 +154,12 @@ def seed(app) -> dict:
     batches["KDW"].append({"id": _uid(), "kind": "outside", "slip_no": slip("OUT", "KDW-FUEL1", kl), "occurred_at": _ms(at(4, 16)),
                            "litres_ml": 45_000, "asset_id": a["cab"]["id"], "station_id": ceypetco["id"], "reference": "88231",
                            "reading": "77510", "recorded_by": keepers["KDW-FUEL1"]["id"], "no_photo_reason": "Demo data: no photo"})
+    # 20 barrels bought at the station this morning, sealed, on the way to KDW-FUEL2: receive them on the tablet (Add fuel).
+    batches["KDW"].append({"id": _uid(), "kind": "purchase", "slip_no": slip("TR", "KDW-FUEL1", kl), "occurred_at": _ms(now - timedelta(hours=2)),
+                           "litres_ml": 3_960_000, "station_id": ceypetco["id"], "reference": "88402", "dest_store_id": stores["KDW-FUEL2"]["id"],
+                           "barrel_count": 20, "barrel_size_ml": 200_000, "seal_from": "S-50121", "seal_to": "S-50140",
+                           "note": "For KDW-FUEL2 · 20 × 200 L barrels · seals S-50121 to S-50140",
+                           "recorded_by": keepers["KDW-FUEL1"]["id"], "no_photo_reason": "Demo data: no photo"})
     # Suspicious ones, so the Alerts tab has something to review.
     batches["KDW"].append(give(kdw, kl, "KDW-FUEL1", at(5, 9), 340, "tipper", "49150", scan="typed"))   # more than its tank, refuel in 2 h
     batches["KDW"].append(give(kdw, kl, "KDW-FUEL1", at(6, 23.2), 70, "lorry", "113100"))               # late at night

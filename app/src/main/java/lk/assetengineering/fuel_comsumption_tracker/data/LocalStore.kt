@@ -12,7 +12,7 @@ import org.json.JSONObject
  * machines, sites, stations and storekeepers, this store's slips, and an outbox of
  * entries not yet on the server. Nothing saved here is ever edited by the storekeeper.
  */
-class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 5) {
+class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 6) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -40,6 +40,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         db.execSQL("CREATE TABLE outbox(id TEXT PRIMARY KEY, type TEXT NOT NULL, json TEXT NOT NULL, created_at INTEGER NOT NULL)")
         addMeterTable(db)
         addPurchaseOrderTable(db)
+        addBarrelBatchColumns(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -47,6 +48,15 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         if (oldVersion < 3) addReceiptColumns(db)
         if (oldVersion < 4) addMeterTable(db)
         if (oldVersion < 5) addPurchaseOrderTable(db)
+        if (oldVersion < 6) addBarrelBatchColumns(db)
+    }
+
+    /** Version 6: fuel bought into barrels as one batch: barrel count, size and seal numbers. */
+    private fun addBarrelBatchColumns(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE movement ADD COLUMN barrel_count INTEGER")
+        db.execSQL("ALTER TABLE movement ADD COLUMN barrel_size_ml INTEGER")
+        db.execSQL("ALTER TABLE movement ADD COLUMN seal_from TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE movement ADD COLUMN seal_to TEXT NOT NULL DEFAULT ''")
     }
 
     /** Version 5: open Business Central purchase orders for diesel, shown under Add fuel. */
@@ -275,6 +285,8 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             put("store_id", if (m.isNull("store_id")) null else m.getString("store_id"))
             put("purchase_id", if (m.isNull("purchase_id")) null else m.getString("purchase_id"))
             put("dest_store_id", if (m.isNull("dest_store_id")) null else m.optString("dest_store_id"))
+            putLong(this, "barrel_count", m, "barrel_count"); putLong(this, "barrel_size_ml", m, "barrel_size_ml")
+            put("seal_from", m.optString("seal_from")); put("seal_to", m.optString("seal_to"))
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
@@ -329,6 +341,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         c.long("amount_cents"), c.str("receipt_date") ?: "", c.str("receipt_plate") ?: "", c.long("read_litres_ml"),
         c.str("read_reference") ?: "", c.str("no_photo_reason") ?: "", c.str("photo_fingerprint") ?: "",
         c.str("store_id"), c.str("purchase_id"), c.str("dest_store_id"),
+        c.long("barrel_count")?.toInt(), c.long("barrel_size_ml"), c.str("seal_from") ?: "", c.str("seal_to") ?: "",
     )
 
     fun movements(limit: Int = 200): List<Movement> =
@@ -487,6 +500,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                 put("read_litres_ml", m.readLitresMl); put("read_reference", m.readReference); put("no_photo_reason", m.noPhotoReason)
                 put("photo_fingerprint", m.photoFingerprint); put("store_id", m.storeId); put("purchase_id", m.purchaseId)
                 put("dest_store_id", m.destStoreId)
+                put("barrel_count", m.barrelCount); put("barrel_size_ml", m.barrelSizeMl); put("seal_from", m.sealFrom); put("seal_to", m.sealTo)
             })
             outbox(db, m.id, "movement", upload)
             db.setTransactionSuccessful()

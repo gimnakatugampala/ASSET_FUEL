@@ -175,6 +175,16 @@ class Movement(Base):
     asset_id: Mapped[str | None] = mapped_column(ForeignKey("asset.id"), index=True)
     dest_location_code: Mapped[str | None] = mapped_column(String(20))
     work_site_code: Mapped[str | None] = mapped_column(String(20))  # where the vehicle or machine works, if told
+    # Barrel batch (purchase into barrels): how many barrels of what size, and their numbered seals.
+    barrel_count: Mapped[int | None] = mapped_column(Integer)
+    barrel_size_ml: Mapped[int | None] = mapped_column(BigInteger)
+    seal_from: Mapped[str] = mapped_column(String(20), default="")
+    seal_to: Mapped[str] = mapped_column(String(20), default="")
+    # Arrival check (receipt of a barrel batch): barrels counted, seals intact, random dip checks.
+    barrels_arrived: Mapped[int | None] = mapped_column(Integer)
+    seals_ok: Mapped[bool | None] = mapped_column(Boolean)
+    seal_note: Mapped[str] = mapped_column(String(200), default="")
+    dips: Mapped[str] = mapped_column(Text, default="")  # JSON: [{"seal": "50133", "litres_ml": 198000}]
     station_id: Mapped[str | None] = mapped_column(ForeignKey("station.id"))
     litres_ml: Mapped[int] = mapped_column(BigInteger)  # always positive, the amount on the slip
     store_delta_ml: Mapped[int] = mapped_column(BigInteger, default=0)
