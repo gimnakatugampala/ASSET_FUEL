@@ -13,8 +13,8 @@ android {
         applicationId = "lk.assetengineering.fuel_comsumption_tracker"
         minSdk = 26  // PBKDF2WithHmacSHA256 for offline PIN checks
         targetSdk = 37
-        versionCode = 4
-        versionName = "2.1"
+        versionCode = 5
+        versionName = "2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

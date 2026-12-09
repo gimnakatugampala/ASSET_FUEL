@@ -1,45 +1,100 @@
 package lk.assetengineering.fuel_comsumption_tracker.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.data.Asset
 import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AF
+import lk.assetengineering.fuel_comsumption_tracker.ui.theme.Gap
 
-val Rounded = RoundedCornerShape(12.dp)
+val Rounded = RoundedCornerShape(14.dp)
+val Pill = RoundedCornerShape(50)
 
-/** Every tablet screen: green bar with Back on the left, the job and Home on the right. */
+/**
+ * How much room a screen has. [wide]: landscape with room for two panes side by side.
+ * [compact]: short screen (an 8-inch tablet in landscape), so keys and panels shrink a little.
+ */
+data class Fit(val wide: Boolean, val compact: Boolean)
+
+val LocalFit = staticCompositionLocalOf { Fit(wide = true, compact = false) }
+
+/** A soft fade at the bottom of anything that can scroll further, so people see there is more below. */
+fun Modifier.moreBelow(canScroll: () -> Boolean): Modifier = drawWithContent {
+    drawContent()
+    if (canScroll()) {
+        val h = 36.dp.toPx().coerceAtMost(size.height)
+        drawRect(
+            Brush.verticalGradient(listOf(AF.Cream.copy(alpha = 0f), AF.Cream), startY = size.height - h, endY = size.height),
+            topLeft = Offset(0f, size.height - h), size = Size(size.width, h),
+        )
+    }
+}
+
+private fun Modifier.scrolling(state: ScrollState) = moreBelow { state.canScrollForward }.verticalScroll(state)
+
+/**
+ * Every tablet screen: green bar with Back on the left, the title and what the job is, and Home on the right.
+ * [footer] holds the screen's main buttons in a bar that never scrolls away: Cancel first, the gold button last.
+ */
 @Composable
 fun Screen(
     title: String,
@@ -47,87 +102,278 @@ fun Screen(
     onHome: (() -> Unit)? = null,
     context: String = "",
     icon: String = "fuel",
-    right: (@Composable RowScope.() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
+    actions: (@Composable RowScope.() -> Unit)? = null,
+    footer: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(AF.Cream)) {
-        Row(
-            Modifier.fillMaxWidth().background(AF.Green).heightIn(min = 64.dp).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                Box(Modifier.size(48.dp).clip(Rounded).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-                    AfIcon("back", Color.White)
+    BoxWithConstraints(Modifier.fillMaxSize().background(AF.Cream)) {
+        val fit = Fit(wide = maxWidth >= 720.dp && maxWidth > maxHeight, compact = maxHeight < 600.dp)
+        CompositionLocalProvider(LocalFit provides fit) {
+            // The app draws edge to edge (Android 15+), so the header and footer pad themselves
+            // clear of the status bar, the navigation bar and the keyboard.
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding()) {
+                Header(title, onBack, onHome, context, icon, actions)
+                val side = if (fit.wide) Gap.xl else Gap.l
+                Box(Modifier.weight(1f).fillMaxWidth().padding(start = side, end = side, top = if (fit.compact) Gap.m else Gap.l)) {
+                    content()
                 }
-            } else {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { AfIcon(icon, Color.White) }
-            }
-            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 6.dp),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (context.isNotEmpty()) Text(context, color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp, modifier = Modifier.padding(end = 12.dp))
-            right?.invoke(this)
-            if (onHome != null) {
-                Row(
-                    Modifier.clip(Rounded).border(1.dp, Color.White.copy(alpha = 0.6f), Rounded).clickable(onClick = onHome)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AfIcon("home", Color.White, 20.dp)
-                    Text("Home", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(start = 6.dp))
+                if (footer != null) {
+                    Box(Modifier.fillMaxWidth().background(AF.Card).drawWithContent {
+                        drawContent()
+                        drawRect(AF.Line, size = Size(size.width, 1.dp.toPx()))
+                    }.navigationBarsPadding().padding(horizontal = side, vertical = Gap.m), contentAlignment = Alignment.CenterEnd) {
+                        Row(
+                            Modifier.then(if (fit.wide) Modifier.widthIn(max = 760.dp) else Modifier).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Gap.m), verticalAlignment = Alignment.CenterVertically,
+                            content = footer,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.navigationBarsPadding().height(Gap.l))
                 }
             }
         }
-        Column(Modifier.fillMaxSize().padding(20.dp), content = content)
+    }
+}
+
+@Composable
+private fun Header(title: String, onBack: (() -> Unit)?, onHome: (() -> Unit)?, context: String, icon: String,
+                   actions: (@Composable RowScope.() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().background(AF.Green).statusBarsPadding().heightIn(min = 72.dp).padding(horizontal = Gap.m, vertical = Gap.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            HeaderButton("back", stringResource(R.string.back), onBack)
+        } else {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { AfIcon(icon, Color.White, 26.dp) }
+        }
+        Column(Modifier.weight(1f).padding(start = Gap.s, end = Gap.s)) {
+            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (context.isNotEmpty()) Text(context, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Gap.s), verticalAlignment = Alignment.CenterVertically) {
+            actions?.invoke(this)
+            if (onHome != null) HeaderPill("home", stringResource(R.string.home), onHome)
+        }
+    }
+}
+
+/** An outlined pill with an icon and a word, for the green bar (Home, Sign out). */
+@Composable
+fun HeaderPill(icon: String, text: String, onClick: () -> Unit) {
+    Row(
+        Modifier.heightIn(min = 48.dp).clip(Pill).border(1.dp, Color.White.copy(alpha = 0.55f), Pill)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = Gap.l),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AfIcon(icon, Color.White, 22.dp)
+        Text(text, color = Color.White, fontSize = 17.sp, maxLines = 1, modifier = Modifier.padding(start = Gap.s))
+    }
+}
+
+/** A round 48 dp button for the green bar (settings, sign out, back). */
+@Composable
+fun HeaderButton(icon: String, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center) { AfIcon(icon, Color.White, 26.dp, description = label) }
+}
+
+/** English / සිංහල, for the green bar. Each name is written in its own script so anyone can find theirs. */
+@Composable
+fun LanguageSwitch(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Row(modifier.clip(Pill).border(1.dp, Color.White.copy(alpha = 0.55f), Pill).padding(3.dp)) {
+        for ((code, name) in listOf(Lang.SI to "සිංහල", Lang.EN to "English")) {
+            val on = Lang.code == code
+            Box(
+                Modifier.heightIn(min = 42.dp).clip(Pill).background(if (on) Color.White else Color.Transparent)
+                    .clickable(role = Role.Tab) { Lang.set(context, code) }.padding(horizontal = Gap.l),
+                contentAlignment = Alignment.Center,
+            ) { Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (on) AF.Green else Color.White) }
+        }
+    }
+}
+
+/**
+ * Two panes side by side in landscape, each scrolling on its own; one scrolling column in portrait
+ * (left pane first). Nothing is ever cut off.
+ */
+@Composable
+fun Panes(
+    leftWeight: Float = 1f,
+    rightWeight: Float = 1f,
+    left: @Composable ColumnScope.() -> Unit,
+    right: @Composable ColumnScope.() -> Unit,
+) {
+    if (LocalFit.current.wide) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Gap.xl)) {
+            Column(Modifier.weight(leftWeight).fillMaxHeight().scrolling(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Gap.m)) { left(); Spacer(Modifier.height(Gap.s)) }
+            Column(Modifier.weight(rightWeight).fillMaxHeight().scrolling(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Gap.m)) { right(); Spacer(Modifier.height(Gap.s)) }
+        }
+    } else {
+        Column(Modifier.fillMaxSize().scrolling(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+            left(); right(); Spacer(Modifier.height(Gap.s))
+        }
+    }
+}
+
+/**
+ * Screens with a number pad. Landscape: [top] and [rest] on the left, [keypad] on the right.
+ * Portrait: [top], then the pad, then [rest], so the pad sits right under the litres.
+ */
+@Composable
+fun KeypadPanes(
+    leftWeight: Float = 1.3f,
+    rightWeight: Float = 1f,
+    top: @Composable ColumnScope.() -> Unit,
+    keypad: @Composable ColumnScope.() -> Unit,
+    rest: @Composable ColumnScope.() -> Unit = {},
+) {
+    if (LocalFit.current.wide) {
+        Panes(leftWeight, rightWeight, left = { top(); rest() }, right = keypad)
+    } else {
+        Column(Modifier.fillMaxSize().scrolling(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+            top(); keypad(); rest(); Spacer(Modifier.height(Gap.s))
+        }
+    }
+}
+
+/** One centred column that scrolls, for screens with a single thing to decide. */
+@Composable
+fun ScrollBody(maxWidth: Dp = 640.dp, content: @Composable ColumnScope.() -> Unit) {
+    val state = rememberScrollState()
+    Box(Modifier.fillMaxSize().scrolling(state), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = maxWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+            content(); Spacer(Modifier.height(Gap.s))
+        }
+    }
+}
+
+/**
+ * A screen with a long list: in landscape the [left] pane sits beside the [header] and the list;
+ * in portrait everything is one scrolling list.
+ */
+@Composable
+fun ListPanes(
+    leftWeight: Float = 0.8f,
+    rightWeight: Float = 1.6f,
+    left: @Composable ColumnScope.() -> Unit,
+    header: @Composable ColumnScope.() -> Unit,
+    list: LazyListScope.() -> Unit,
+) {
+    val listState = rememberLazyListState()
+    if (LocalFit.current.wide) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Gap.xl)) {
+            Column(Modifier.weight(leftWeight).fillMaxHeight().scrolling(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Gap.m)) { left(); Spacer(Modifier.height(Gap.s)) }
+            Column(Modifier.weight(rightWeight).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+                header()
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().moreBelow { listState.canScrollForward }, listState,
+                    verticalArrangement = Arrangement.spacedBy(Gap.s)) { list(); item { Spacer(Modifier.height(Gap.s)) } }
+            }
+        }
+    } else {
+        LazyColumn(Modifier.fillMaxSize().moreBelow { listState.canScrollForward }, listState, verticalArrangement = Arrangement.spacedBy(Gap.s)) {
+            item { Column(Modifier.padding(bottom = Gap.s), verticalArrangement = Arrangement.spacedBy(Gap.m)) { left() } }
+            item { Column(Modifier.padding(bottom = Gap.xs), verticalArrangement = Arrangement.spacedBy(Gap.m)) { header() } }
+            list()
+            item { Spacer(Modifier.height(Gap.s)) }
+        }
+    }
+}
+
+/** A whole screen that is one list, with an optional block above it. */
+@Composable
+fun ListBody(header: (@Composable ColumnScope.() -> Unit)? = null, list: LazyListScope.() -> Unit) {
+    val listState = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().moreBelow { listState.canScrollForward }, listState, verticalArrangement = Arrangement.spacedBy(Gap.s)) {
+        if (header != null) item { Column(Modifier.padding(bottom = Gap.s), verticalArrangement = Arrangement.spacedBy(Gap.m)) { header() } }
+        list()
+        item { Spacer(Modifier.height(Gap.s)) }
     }
 }
 
 @Composable
 fun Card(modifier: Modifier = Modifier, color: Color = AF.Card, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     var m = modifier.clip(Rounded).background(color).border(1.dp, if (color == AF.Card) AF.Line else color, Rounded)
-    if (onClick != null) m = m.clickable(onClick = onClick)
-    Column(m.padding(16.dp), content = content)
+    if (onClick != null) m = m.clickable(role = Role.Button, onClick = onClick)
+    Column(m.padding(Gap.l), verticalArrangement = Arrangement.spacedBy(Gap.xs), content = content)
 }
 
+/** The one main action of a screen: gold, big, dark text. */
 @Composable
-fun GoldButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier.fillMaxWidth().heightIn(min = 60.dp).clip(Rounded)
-            .background(if (enabled) AF.Gold else AF.Gold.copy(alpha = 0.45f))
-            .clickable(enabled = enabled, onClick = onClick).padding(12.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = AF.GoldInk, textAlign = TextAlign.Center) }
+fun GoldButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, icon: String? = null, onClick: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 64.dp).clip(Rounded)
+            .background(if (enabled) AF.Gold else AF.CreamDeep)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = Gap.l, vertical = Gap.m),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) AfIcon(icon, if (enabled) AF.GoldInk else AF.Muted, 24.dp, Modifier.padding(end = Gap.s))
+        Text(text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) AF.GoldInk else AF.Muted, textAlign = TextAlign.Center)
+    }
 }
 
+/** A secondary action: white with a thin border. */
 @Composable
-fun PlainButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, color: Color = AF.Ink, onClick: () -> Unit) {
-    Box(
+fun PlainButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, color: Color = AF.Ink, icon: String? = null,
+                onClick: () -> Unit) {
+    Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp).clip(Rounded).background(AF.Card).border(1.dp, AF.Line, Rounded)
-            .clickable(enabled = enabled, onClick = onClick).padding(12.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, fontSize = 18.sp, color = if (enabled) color else AF.Muted, textAlign = TextAlign.Center) }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = Gap.l, vertical = Gap.m),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val ink = if (enabled) color else AF.Muted
+        if (icon != null) AfIcon(icon, ink, 22.dp, Modifier.padding(end = Gap.s))
+        Text(text, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = ink, textAlign = TextAlign.Center)
+    }
+}
+
+/** Two to four side-by-side choices where one is picked (tabs, paper size). */
+@Composable
+fun Segmented(options: List<Pair<String, String>>, selected: String, modifier: Modifier = Modifier, onPick: (String) -> Unit) {
+    Row(modifier.fillMaxWidth().clip(Rounded).background(AF.CreamDeep).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((id, label) in options) {
+            val on = id == selected
+            Box(
+                Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(11.dp)).background(if (on) AF.Green else Color.Transparent)
+                    .clickable(role = Role.Tab) { onPick(id) }.padding(horizontal = Gap.s, vertical = Gap.xs),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, fontSize = 17.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (on) Color.White else AF.Ink, textAlign = TextAlign.Center, maxLines = 2)
+            }
+        }
+    }
 }
 
 @Composable
 fun Badge(text: String, background: Color, ink: Color) {
-    Text(text, fontSize = 14.sp, color = ink, modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(background)
-        .padding(horizontal = 12.dp, vertical = 4.dp))
+    Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ink, maxLines = 1,
+        modifier = Modifier.clip(Pill).background(background).padding(horizontal = Gap.m, vertical = 5.dp))
 }
 
 @Composable
 fun OwnershipBadge(rented: Boolean) =
-    if (rented) Badge("Rented", AF.Peach, AF.PeachInk) else Badge("Company", AF.Mint, AF.Green)
+    if (rented) Badge(stringResource(R.string.rented), AF.Peach, AF.PeachInk) else Badge(stringResource(R.string.company), AF.Mint, AF.Green)
 
 /** One tappable line in a list: icon, title, smaller line, and something on the right. */
 @Composable
 fun ListRow(icon: String, title: String, sub: String = "", selected: Boolean = false, onClick: (() -> Unit)? = null,
             modifier: Modifier = Modifier, right: (@Composable () -> Unit)? = null) {
-    var m = modifier.fillMaxWidth().heightIn(min = 72.dp).clip(Rounded)
+    var m = modifier.fillMaxWidth().heightIn(min = 76.dp).clip(Rounded)
         .background(if (selected) AF.Mint else AF.Card).border(if (selected) 2.dp else 1.dp, if (selected) AF.Green else AF.Line, Rounded)
-    if (onClick != null) m = m.clickable(onClick = onClick)
-    Row(m.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        AfIcon(icon, AF.Ink, 28.dp)
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Medium, color = AF.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (onClick != null) m = m.clickable(role = Role.Button, onClick = onClick)
+    Row(m.padding(horizontal = Gap.l, vertical = Gap.m), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(if (selected) AF.Card else AF.Mint), contentAlignment = Alignment.Center) {
+            AfIcon(if (selected) "check" else icon, AF.Green, 24.dp)
+        }
+        Column(Modifier.weight(1f).padding(start = Gap.m, end = Gap.s)) {
+            Text(title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (sub.isNotEmpty()) Text(sub, fontSize = 15.sp, color = AF.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (right != null) right() else if (onClick != null) AfIcon("chev", AF.Muted, 22.dp)
@@ -137,14 +383,17 @@ fun ListRow(icon: String, title: String, sub: String = "", selected: Boolean = f
 @Composable
 fun AssetRow(asset: Asset, sub: String = "", selected: Boolean = false, onClick: (() -> Unit)? = null) =
     ListRow(if (asset.isMachine) "machine" else "truck", asset.plate,
-        sub.ifEmpty { listOf(if (asset.isMachine) "Machine" else "Vehicle", asset.assetType, asset.rentalSupplier).filter { it.isNotBlank() }.joinToString(" · ") },
+        sub.ifEmpty { listOf(assetKindName(asset.isMachine), asset.assetType, asset.rentalSupplier).filter { it.isNotBlank() }.joinToString(" · ") },
         selected, onClick) { OwnershipBadge(asset.isRented) }
+
+@Composable
+fun assetKindName(machine: Boolean) = stringResource(if (machine) R.string.kind_machine else R.string.kind_vehicle)
 
 @Composable
 fun Stat(label: String, value: String, modifier: Modifier = Modifier, valueColor: Color = AF.Ink) {
     Card(modifier) {
-        Text(label, fontSize = 15.sp, color = AF.Muted)
-        Text(value, fontSize = 40.sp, fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
+        Text(label, fontSize = 15.sp, color = AF.Muted, maxLines = 2)
+        Text(value, fontSize = if (LocalFit.current.compact) 32.sp else 38.sp, fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
     }
 }
 
@@ -157,29 +406,33 @@ fun Banner(text: String, tone: Tone = Tone.Ok, modifier: Modifier = Modifier) {
         Tone.Warn -> Triple(AF.Warn, AF.WarnInk, "warn")
         Tone.Bad -> Triple(AF.Red, AF.RedInk, "warn")
     }
-    Row(modifier.fillMaxWidth().clip(Rounded).background(bg).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        AfIcon(icon, ink, 22.dp)
-        Text(text, color = ink, fontSize = 17.sp, modifier = Modifier.padding(start = 10.dp))
+    Row(modifier.fillMaxWidth().clip(Rounded).background(bg).padding(horizontal = Gap.l, vertical = Gap.m),
+        verticalAlignment = Alignment.CenterVertically) {
+        AfIcon(icon, ink, 24.dp)
+        Text(text, color = ink, fontSize = 17.sp, lineHeight = 24.sp, modifier = Modifier.padding(start = Gap.m))
     }
 }
 
 /** Big number pad. Keys: digits, "." (when allowed) and "<" to delete. */
 @Composable
-fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier = Modifier, keyHeight: Dp = 64.dp) {
+fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier = Modifier, keyHeight: Dp? = null) {
+    val height = keyHeight ?: if (LocalFit.current.compact) 58.dp else 70.dp
     val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf(if (decimal) "." else "", "0", "<"))
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val delete = stringResource(R.string.key_delete)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Gap.s)) {
         for (row in rows) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Gap.s)) {
                 for (key in row) {
                     if (key.isEmpty()) {
-                        Spacer(Modifier.weight(1f).height(keyHeight))
+                        Spacer(Modifier.weight(1f).height(height))
                     } else {
                         Box(
-                            Modifier.weight(1f).height(keyHeight).clip(Rounded).background(AF.Card).border(1.dp, AF.Line, Rounded)
-                                .clickable { onKey(key) },
+                            Modifier.weight(1f).height(height).clip(Rounded).background(AF.Card).border(1.dp, AF.Line, Rounded)
+                                .clickable(role = Role.Button, onClickLabel = if (key == "<") delete else key) { onKey(key) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (key == "<") AfIcon("del", AF.Ink, 30.dp) else Text(key, fontSize = 30.sp, color = AF.Ink)
+                            if (key == "<") AfIcon("del", AF.Ink, 30.dp, description = delete)
+                            else Text(key, fontSize = 30.sp, fontWeight = FontWeight.Medium, color = AF.Ink)
                         }
                     }
                 }
@@ -190,23 +443,27 @@ fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier 
 
 /** The dark panel that shows the litres being typed. */
 @Composable
-fun LitresPanel(text: String, unit: String = "litres", modifier: Modifier = Modifier) {
+fun LitresPanel(text: String, unit: String = stringResource(R.string.litres_unit_long), modifier: Modifier = Modifier) {
+    val compact = LocalFit.current.compact
     Row(
-        modifier.fillMaxWidth().heightIn(min = 120.dp).clip(Rounded).background(AF.GreenDark).padding(horizontal = 24.dp),
-        horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically,
+        modifier.fillMaxWidth().heightIn(min = if (compact) 92.dp else 116.dp).clip(Rounded).background(AF.GreenDeep).padding(horizontal = Gap.xl),
+        horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Bottom,
     ) {
-        Text(text.ifEmpty { "0" }, fontSize = 72.sp, fontWeight = FontWeight.SemiBold, color = if (text.isEmpty()) Color.White.copy(alpha = 0.35f) else Color.White)
-        Text(unit, fontSize = 22.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(start = 10.dp, top = 28.dp))
+        Text(text.ifEmpty { "0" }, fontSize = if (compact) 58.sp else 70.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            color = if (text.isEmpty()) Color.White.copy(alpha = 0.35f) else Color.White,
+            modifier = Modifier.padding(bottom = if (compact) 6.dp else 10.dp))
+        Text(unit, fontSize = 20.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(start = Gap.m, bottom = if (compact) 18.dp else 24.dp))
     }
 }
 
 /** Quick litre buttons (20, 40, 60...), set by the admin. */
 @Composable
 fun QuickLitres(values: List<Int>, onPick: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Gap.s), modifier = Modifier.fillMaxWidth()) {
         for (v in values) {
-            Box(Modifier.weight(1f).height(48.dp).clip(Rounded).background(AF.Mint).clickable { onPick(v) }, contentAlignment = Alignment.Center) {
-                Text("$v", fontSize = 18.sp, color = AF.Green, fontWeight = FontWeight.Medium)
+            Box(Modifier.weight(1f).height(52.dp).clip(Rounded).background(AF.Mint).clickable(role = Role.Button) { onPick(v) },
+                contentAlignment = Alignment.Center) {
+                Text("$v L", fontSize = 18.sp, color = AF.Green, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -216,29 +473,57 @@ fun QuickLitres(values: List<Int>, onPick: (Int) -> Unit) {
 fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, numeric: Boolean = false,
           placeholder: String = "") {
     OutlinedTextField(
-        value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true, modifier = modifier.fillMaxWidth(),
-        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
+        value = value, onValueChange = onChange, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true,
+        modifier = modifier.fillMaxWidth().heightIn(min = 64.dp),
+        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder, color = AF.Muted) },
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text),
+        shape = Rounded,
         colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = AF.Card, unfocusedContainerColor = AF.Card,
-            focusedBorderColor = AF.Green, unfocusedBorderColor = AF.Line),
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 20.sp),
+            focusedBorderColor = AF.Green, unfocusedBorderColor = AF.Line, focusedLabelColor = AF.Green),
+        textStyle = TextStyle(fontSize = 20.sp, color = AF.Ink),
     )
 }
 
+/** Section title inside a pane: "Which station?". */
+@Composable
+fun SectionTitle(text: String) = Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink,
+    modifier = Modifier.padding(top = Gap.xs))
+
+/** The big question at the top of a pane. */
+@Composable
+fun Heading(text: String) = Text(text, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
+
+/** Help text: grey, one or two short lines. */
+@Composable
+fun Hint(text: String) = Text(text, fontSize = 16.sp, lineHeight = 23.sp, color = AF.Muted)
+
+/** A switch line, like "Supervisor signs too". The whole line is the touch target. */
+@Composable
+fun SwitchRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(Rounded).background(AF.Card).border(1.dp, AF.Line, Rounded)
+        .clickable(role = Role.Switch) { onChange(!checked) }.padding(horizontal = Gap.l, vertical = Gap.s),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(text, fontSize = 18.sp, color = AF.Ink, modifier = Modifier.weight(1f).padding(end = Gap.m))
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** The slip as it prints. Printed slips are in English, so this preview is too. */
 @Composable
 fun SlipPreview(title: String, lines: List<Pair<String, String>>, litres: String, modifier: Modifier = Modifier) {
     Card(modifier) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AF.Ink)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Gap.xs))
         for ((label, value) in lines) {
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                Text(label, fontSize = 15.sp, color = AF.Muted, modifier = Modifier.width(140.dp))
-                Text(value, fontSize = 15.sp, color = AF.Ink, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                Text(label, fontSize = 15.sp, color = AF.Muted, modifier = Modifier.weight(0.4f))
+                Text(value, fontSize = 15.sp, color = AF.Ink, modifier = Modifier.weight(0.6f), textAlign = TextAlign.End)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.fillMaxWidth().padding(top = Gap.s).height(1.dp).background(AF.Line))
+        Row(Modifier.fillMaxWidth().padding(top = Gap.s), verticalAlignment = Alignment.CenterVertically) {
             Text("Litres", fontSize = 16.sp, color = AF.Muted, modifier = Modifier.weight(1f))
-            Text(litres, fontSize = 40.sp, color = AF.Green, fontWeight = FontWeight.SemiBold)
+            Text(litres, fontSize = 38.sp, color = AF.Green, fontWeight = FontWeight.SemiBold)
         }
     }
 }

@@ -31,6 +31,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AF
 import java.io.ByteArrayOutputStream
 
@@ -83,7 +85,7 @@ class SignatureState {
 
 /** A white box to sign in with a finger. */
 @Composable
-fun SignaturePad(state: SignatureState, modifier: Modifier = Modifier, hint: String = "Sign here with your finger") {
+fun SignaturePad(state: SignatureState, modifier: Modifier = Modifier, hint: String = stringResource(R.string.sign_here)) {
     Box(
         modifier
             .clip(Rounded)

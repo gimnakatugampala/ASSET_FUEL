@@ -5,7 +5,7 @@
 | 1 | Do sites that receive barrels have their own SK and tablet? | Operations | No: fuel sent to a site counts as issued to that site |
 | 2 | Does the printed, signed slip replace the handwritten GIN and GRN? | HOD, Stores, Finance | Yes |
 | 3 | Printer model at the pilot store | Stores | Bluetooth thermal 80 mm ESC/POS; Android print as fallback |
-| 4 | Tablet languages | HOD | Sinhala and English; Tamil if needed |
+| 4 | Tablet languages | HOD | English and Sinhala are built (2026-12-09); Tamil if needed. Storekeepers to check the Sinhala words in SINHALA_WORDING.md |
 | 5 | Where the server runs | IT | Company server that reaches BC, public HTTPS address |
 | 6 | Alerts by email only, or SMS too | User | Email plus in-app list |
 | 7 | Rental fuel: company cost or recoverable | Finance | Ownership recorded; rule later |
