@@ -41,6 +41,7 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.screens.FixScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.FoundScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HistoryScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HomeScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.MeterScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.LitresScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideChoiceScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideScreen

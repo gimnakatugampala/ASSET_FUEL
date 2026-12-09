@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import alerts, bc, excel, labels, serialize
+from .. import alerts, bc, excel, health, labels, serialize
 from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
@@ -419,6 +419,10 @@ def create_location(body: LocationIn, user: User = Depends(admin_user), db: Sess
 @router.patch("/locations/{code}")
 def update_location(code: str, body: LocationPatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
     l = _get(db, Location, code.upper(), "Location")
+    if body.active is False and l.active:
+        blockers = health.location_blockers(db, l.code)
+        if blockers:
+            raise HTTPException(409, "This location cannot be switched off yet. " + " ".join(blockers))
     for name, value in body.model_dump(exclude_unset=True).items():
         setattr(l, name, value)
     touch(db, l)
@@ -528,6 +532,10 @@ def create_store(body: StoreIn, user: User = Depends(admin_user), db: Session = 
 def update_store(store_id: str, body: StorePatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
     s = _get(db, Store, store_id, "Store")
     changes = body.model_dump(exclude_unset=True)
+    if changes.get("active") is False and s.active:
+        blockers = health.store_blockers(db, s)
+        if blockers:
+            raise HTTPException(409, "This store cannot be closed yet. " + " ".join(blockers))
     for name in ("name", "active", "has_meter"):
         if name in changes:
             setattr(s, name, changes[name])
@@ -539,6 +547,18 @@ def update_store(store_id: str, body: StorePatch, user: User = Depends(admin_use
     audit(db, user.id, "store.updated", s.code, ", ".join(changes))
     db.commit()
     return serialize.store(s, store_stock_ml(db, s.id))
+
+
+@router.get("/stores/{store_id}/close-check")
+def store_close_check(store_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """What must be cleared before this store can be closed. Empty means it can be closed now."""
+    return {"blockers": health.store_blockers(db, _get(db, Store, store_id, "Store"))}
+
+
+@router.get("/health")
+def register_health(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Gaps in the register and in counting, before they turn into alerts."""
+    return {"items": health.register_health(db)}
 
 
 class TankLabelsIn(BaseModel):

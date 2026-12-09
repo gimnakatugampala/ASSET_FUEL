@@ -541,3 +541,37 @@ def test_tablet_letters_unique_across_a_location(client, setup, admin):
     code = client.post(f"/api/v1/admin/stores/{tank2['id']}/enroll-code", headers=admin).json()["code"]
     letter = client.post("/api/v1/tablet/enroll", json={"code": code, "device_name": "Tab 2"}).json()["letter"]
     assert letter != setup["letter"]
+
+
+# ---------------------------------------------------------------- register health and closing
+
+def test_count_overdue_alert_and_register_health(client, setup, admin):
+    from datetime import datetime, timedelta, timezone
+    from assetfuel import alerts as rules
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc))
+        db.commit()
+    overdue = _alerts(client, admin, "count_overdue")  # opening stock is 30 days old, never counted
+    assert len(overdue) == 1 and "KDW-FUEL1" in overdue[0]["title"]
+    items = client.get("/api/v1/admin/health", headers=admin).json()["items"]
+    kinds = {i["kind"] for i in items}
+    assert {"count_overdue", "no_label", "keeper_quiet"} <= kinds and "no_opening" not in kinds
+    count = {"id": uid(), "slip_no": "CNT-9", "occurred_at": at(0), "expected_ml": 1_000_000, "counted_ml": 1_000_000}
+    sync(client, setup, counts=[count])
+    assert _alerts(client, admin, "count_overdue") == []
+    kinds = {i["kind"] for i in client.get("/api/v1/admin/health", headers=admin).json()["items"]}
+    assert "count_overdue" not in kinds
+
+
+def test_store_and_location_cannot_close_while_in_use(client, setup, admin):
+    store_id = setup["store"]["id"]
+    blockers = client.get(f"/api/v1/admin/stores/{store_id}/close-check", headers=admin).json()["blockers"]
+    assert any("holds 1" in b for b in blockers) and any("Sunil" in b for b in blockers) and any("tablet" in b for b in blockers)
+    r = client.patch(f"/api/v1/admin/stores/{store_id}", headers=admin, json={"active": False})
+    assert r.status_code == 409 and "still holds" in r.json()["detail"]
+    r = client.patch("/api/v1/admin/locations/KDW-FUEL1", headers=admin, json={"active": False})
+    assert r.status_code == 409 and "KDW-FUEL1" in r.json()["detail"]
+    assert client.patch("/api/v1/admin/locations/VIC01", headers=admin, json={"active": False}).status_code == 200
+    # An empty store with nobody on it closes.
+    empty = client.post("/api/v1/admin/stores", headers=admin, json={"code": "VIC-FUEL9", "name": "Spare", "location_code": "KDW-FUEL1"}).json()
+    assert client.patch(f"/api/v1/admin/stores/{empty['id']}", headers=admin, json={"active": False}).status_code == 200

@@ -40,6 +40,7 @@ RULES = {
     "transit_loss": "Loss in transit",
     "transit_overdue": "Purchase not received",
     "meter_gap": "Pump meter differs from slips",
+    "count_overdue": "Stock count overdue",
 }
 
 FINGERPRINT_DISTANCE = 6  # of 64 bits: the same paper photographed again still matches
@@ -227,6 +228,7 @@ def _check_refuel(db: Session, m: Movement, asset: Asset) -> None:
 
 
 def check_count(db: Session, c: StockCount) -> None:
+    resolve_where(db, None, f"Counted with {c.slip_no}", rule="count_overdue", store_id=c.store_id)
     diff = c.counted_ml - c.expected_ml
     limit = max(abs(c.expected_ml) * setting_float(db, "count_gap_percent") / 100, setting_float(db, "count_gap_litres") * 1000)
     if diff == 0:
@@ -310,6 +312,19 @@ def run_periodic(db: Session, now: datetime | None = None) -> None:
         _check_bc_missing(db, now)
     _check_typed_ratio(db, now)
     _check_transit(db, now)
+    _check_counts_overdue(db, now)
+
+
+def _check_counts_overdue(db: Session, now: datetime) -> None:
+    from .health import count_due_since  # health imports ledger only; kept local to avoid a cycle later
+    days = setting_float(db, "count_days")
+    for s in db.scalars(select(Store).where(Store.active.is_(True))):
+        since = count_due_since(db, s)
+        if since is None or now - since <= timedelta(days=days):
+            continue
+        raise_alert(db, "count_overdue", "medium", f"{s.code}: stock count overdue",
+                    f"Not counted since {_local(since).strftime('%d %b')}. Counts are due every {days:g} days.",
+                    f"{s.id}:{_local(since).date()}", store_id=s.id)
 
 
 def _check_transit(db: Session, now: datetime) -> None:
