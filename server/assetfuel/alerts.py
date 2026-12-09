@@ -109,7 +109,7 @@ def check_movement(db: Session, m: Movement) -> None:
                         m.id, movement_id=m.id, asset_id=asset.id)
         _check_refuel(db, m, asset)
 
-    if m.kind == "issue" and m.store_id:
+    if m.kind in ("issue", "transfer") and m.store_id:
         stock = store_stock_ml(db, m.store_id)
         if stock < 0:
             raise_alert(db, "negative_stock", "high", f"{m.store.code} recorded stock is {litres(stock)} L",
@@ -128,9 +128,13 @@ def check_movement(db: Session, m: Movement) -> None:
 
     if m.kind == "receipt" and m.purchase_id and m.expected_ml and m.litres_ml < m.expected_ml:
         purchase = db.get(Movement, m.purchase_id)
+        if purchase is not None and purchase.kind == "transfer":
+            sent = f"Sent {litres(m.expected_ml)} L from {purchase.store.code if purchase.store else 'another store'} ({purchase.slip_no}), "
+        else:
+            sent = f"Bought {litres(m.expected_ml)} L ({purchase.slip_no if purchase else 'purchase'}, receipt {purchase.reference if purchase else ''}), "
         raise_alert(db, "transit_loss", "high" if m.expected_ml - m.litres_ml > 20_000 else "medium",
                     f"{litres(m.expected_ml - m.litres_ml)} L lost in transit to {m.store.code if m.store else 'the store'}",
-                    f"Bought {litres(m.expected_ml)} L ({purchase.slip_no if purchase else 'purchase'}, receipt {purchase.reference if purchase else ''}), "
+                    sent +
                     f"received {litres(m.litres_ml)} L on {m.slip_no}. Stock only counts what was received. Close this alert to approve the write-off.",
                     m.id, movement_id=m.id, store_id=m.store_id)
     elif m.kind == "receipt" and m.expected_ml and m.litres_ml < m.expected_ml:
@@ -330,12 +334,18 @@ def _check_counts_overdue(db: Session, now: datetime) -> None:
 def _check_transit(db: Session, now: datetime) -> None:
     late = now - timedelta(hours=setting_float(db, "transit_hours"))
     received = select(Movement.purchase_id).where(Movement.purchase_id.is_not(None))
-    for p in db.scalars(select(Movement).where(Movement.kind == "purchase", Movement.occurred_at < late,
+    for p in db.scalars(select(Movement).where(Movement.kind.in_(("purchase", "transfer")), Movement.occurred_at < late,
                                                Movement.id.not_in(received))):
-        raise_alert(db, "transit_overdue", "medium", f"{p.slip_no}: {litres(p.litres_ml)} L not received yet",
-                    f"Bought at {_place(p)} on {_local(p.occurred_at).strftime('%d %b %H:%M')}, receipt {p.reference}, "
-                    f"for {p.store.code if p.store else 'a store'}. Ask the storekeeper to record it on arrival.",
-                    p.id, movement_id=p.id, store_id=p.store_id)
+        if p.kind == "transfer":
+            to = p.dest_store
+            detail = (f"Sent from {p.store.code if p.store else 'a store'} on {_local(p.occurred_at).strftime('%d %b %H:%M')} "
+                      f"to {to.code if to else 'a store'}. Ask that storekeeper to record it on arrival.")
+        else:
+            to = p.store
+            detail = (f"Bought at {_place(p)} on {_local(p.occurred_at).strftime('%d %b %H:%M')}, receipt {p.reference}, "
+                      f"for {to.code if to else 'a store'}. Ask the storekeeper to record it on arrival.")
+        raise_alert(db, "transit_overdue", "medium", f"{p.slip_no}: {litres(p.litres_ml)} L not received yet", detail,
+                    p.id, movement_id=p.id, store_id=to.id if to else None)
 
 
 def _check_bc_missing(db: Session, now: datetime) -> None:

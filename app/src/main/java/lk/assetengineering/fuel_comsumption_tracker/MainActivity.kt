@@ -42,6 +42,7 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.screens.FoundScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HistoryScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HomeScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.MeterScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.TransferScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.LitresScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideChoiceScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideScreen
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val tablet = Tablet.get(this)
+        SlipPrinter.storeCode = { tablet.storeCode(it) }
         setContent { AssetFuelTheme { App(tablet) } }
     }
 }
@@ -181,6 +183,7 @@ private fun Screens(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit
         is Route.Outside -> OutsideScreen(tablet, nav, actions, r.asset, r.method, sync)
         Route.OutsideChoice -> OutsideChoiceScreen(nav)
         Route.Purchase -> PurchaseScreen(tablet, nav, actions)
+        Route.Transfer -> TransferScreen(tablet, nav, actions)
         Route.Count -> CountScreen(tablet, nav, actions, sync)
         is Route.Meter -> MeterScreen(tablet, nav, r.storeId, sync)
         Route.Slips -> SlipsScreen(tablet, nav)

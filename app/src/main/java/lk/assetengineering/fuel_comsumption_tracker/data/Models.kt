@@ -45,9 +45,14 @@ data class Movement(
     val photoFingerprint: String = "",
     /** The store the entry belongs to; for a purchase, the store the fuel is going to. */
     val storeId: String? = null,
-    /** On a receipt: the purchase in transit that arrived. */
+    /** On a receipt: the purchase or transfer in transit that arrived. */
     val purchaseId: String? = null,
+    /** On a transfer: the store the fuel is sent to. */
+    val destStoreId: String? = null,
 ) {
+    /** The store fuel in transit is going to: a purchase is kept under it, a transfer names it. */
+    val goingTo: String? get() = if (kind == "transfer") destStoreId else storeId
+
     fun signed(role: String): Boolean = role in signedRoles.split(",")
 
     val target: String
@@ -58,6 +63,7 @@ data class Movement(
             "receipt" -> "GOODS RECEIVED NOTE"
             "outside" -> "OUTSIDE STATION FUEL"
             "purchase" -> "FUEL PURCHASE - IN TRANSIT"
+            "transfer" -> "FUEL TRANSFER NOTE"
             "opening" -> "OPENING STOCK"
             else -> "STOCK ADJUSTMENT"
         }

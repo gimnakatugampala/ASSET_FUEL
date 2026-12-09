@@ -47,11 +47,12 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         if (oldVersion < 4) addMeterTable(db)
     }
 
-    /** Version 4: pump meter readings of each tank. */
+    /** Version 4: pump meter readings of each tank, and transfers between stores. */
     private fun addMeterTable(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE meter(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, reading_ml INTEGER NOT NULL,
             occurred_at INTEGER NOT NULL, note TEXT NOT NULL, pending INTEGER NOT NULL)""")
         db.execSQL("CREATE INDEX meter_store ON meter(store_id, occurred_at)")
+        db.execSQL("ALTER TABLE movement ADD COLUMN dest_store_id TEXT")
     }
 
     /** Version 3: station receipt details, what the camera read, purchases in transit. */
@@ -229,6 +230,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             put("photo_fingerprint", m.optString("photo_fingerprint"))
             put("store_id", if (m.isNull("store_id")) null else m.getString("store_id"))
             put("purchase_id", if (m.isNull("purchase_id")) null else m.getString("purchase_id"))
+            put("dest_store_id", if (m.isNull("dest_store_id")) null else m.optString("dest_store_id"))
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
@@ -277,7 +279,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         c.str("certified_by_title") ?: "", c.str("signed_roles") ?: "",
         c.long("amount_cents"), c.str("receipt_date") ?: "", c.str("receipt_plate") ?: "", c.long("read_litres_ml"),
         c.str("read_reference") ?: "", c.str("no_photo_reason") ?: "", c.str("photo_fingerprint") ?: "",
-        c.str("store_id"), c.str("purchase_id"),
+        c.str("store_id"), c.str("purchase_id"), c.str("dest_store_id"),
     )
 
     fun movements(limit: Int = 200): List<Movement> =
@@ -291,11 +293,11 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
     /** The last fill of this asset from this tablet's records, for the "found" card. */
     fun lastFill(assetId: String): Movement? = assetMovements(assetId).firstOrNull { it.kind == "issue" || it.kind == "outside" }
 
-    /** Fuel bought for this store that has not been received yet. */
+    /** Fuel bought for this store, or sent to it from another store, that has not been received yet. */
     fun inTransit(storeId: String): List<Movement> = query(
-        "SELECT * FROM movement WHERE kind='purchase' AND store_id=? AND pending<>2 AND id NOT IN " +
-            "(SELECT purchase_id FROM movement WHERE purchase_id IS NOT NULL AND pending<>2) ORDER BY occurred_at",
-        arrayOf(storeId), ::toMovement)
+        "SELECT * FROM movement WHERE ((kind='purchase' AND store_id=?) OR (kind='transfer' AND dest_store_id=?)) AND pending<>2 " +
+            "AND id NOT IN (SELECT purchase_id FROM movement WHERE purchase_id IS NOT NULL AND pending<>2) ORDER BY occurred_at",
+        arrayOf(storeId, storeId), ::toMovement)
 
     /** An entry already saved with (nearly) the same photo, so one receipt is not used twice. */
     fun photoUsed(fingerprint: String): Movement? =
@@ -372,6 +374,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                 put("amount_cents", m.amountCents); put("receipt_date", m.receiptDate); put("receipt_plate", m.receiptPlate)
                 put("read_litres_ml", m.readLitresMl); put("read_reference", m.readReference); put("no_photo_reason", m.noPhotoReason)
                 put("photo_fingerprint", m.photoFingerprint); put("store_id", m.storeId); put("purchase_id", m.purchaseId)
+                put("dest_store_id", m.destStoreId)
             })
             outbox(db, m.id, "movement", upload)
             db.setTransactionSuccessful()

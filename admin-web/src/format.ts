@@ -38,7 +38,7 @@ export function isoDay(offsetDays = 0): string {
 }
 
 export const KIND_LABEL: Record<string, string> = {
-  issue: "Fuel given", receipt: "Fuel received", outside: "Outside station", purchase: "Bought for barrels", adjustment: "Adjustment", opening: "Opening stock",
+  issue: "Fuel given", receipt: "Fuel received", outside: "Outside station", purchase: "Bought for barrels", transfer: "Sent to another store", adjustment: "Adjustment", opening: "Opening stock",
 };
 
 export function rupees(cents: number | null | undefined): string {

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -116,7 +116,9 @@ def store_blockers(db: Session, store: Store) -> list[str]:
         out.append(f"{fixes} correction request(s) waiting for review.")
     received = select(Movement.purchase_id).where(Movement.purchase_id.is_not(None))
     transit = db.scalar(select(func.count()).select_from(Movement).where(
-        Movement.store_id == store.id, Movement.kind == "purchase", Movement.id.not_in(received))) or 0
+        or_(and_(Movement.kind == "purchase", Movement.store_id == store.id),
+            and_(Movement.kind == "transfer", Movement.dest_store_id == store.id)),
+        Movement.id.not_in(received))) or 0
     if transit:
         out.append(f"{transit} delivery(ies) on the way to this store.")
     return out

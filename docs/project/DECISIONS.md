@@ -4,6 +4,9 @@ Newest first. "User" is the project owner (GIMNA).
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-09 | Transfers between stores (TRF slips): fuel leaves the sending store's stock at once and enters the receiving store's stock only when its tablet records Add fuel against the transfer. A shortfall raises "Loss in transit"; not received within the transit hours raises "Purchase not received". BC status starts as waiting, for the office to post a transfer | Claude |
+| 2026-12-09 | Count overdue: each store should be counted every 7 days (setting). The alert closes itself when a count arrives. A Register health page lists counts due, missing opening stock, tanks over capacity, quiet tablets and storekeepers, missing PINs and unlabelled vehicles | Claude |
+| 2026-12-09 | A store cannot be closed while it holds fuel, has storekeepers or tablets on it, has slips waiting for BC (when the BC link is on), open counts or corrections, or deliveries on the way. A location cannot be switched off while it has open stores. The admin app lists everything to clear | Claude |
 | 2026-12-09 | Build everything left in the scope and Figma (barrel register, evidence history, transfers, count overdue, register health, deactivation guard, reports and efficiency, station statement check, BC purchase orders read, BC draft GIN/GRN, SMS/WhatsApp). The BC items and SMS stay switched off until IT or a provider account is ready. No iOS app | User ("we need them all") |
 | 2026-12-09 | Tablets are Samsung Galaxy Tab A (2019): Android 9, can update to 10 or 11, limited memory. minSdk 26 stays | User |
 | 2026-12-09 | Tanks: a location can have several stores (tanks), e.g. KDW-FUEL1 and KDW-FUEL2. A tablet enrolled at any of them gives, adds and counts fuel for every active tank at that location; tablet letters are unique across the location | User chose "Yes, with pump meter check"; details by Claude |

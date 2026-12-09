@@ -165,8 +165,8 @@ class Tablet private constructor(context: Context) {
 
     fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?, signoff: Signoff,
                 evidence: Evidence = Evidence.NONE, purchase: Movement? = null): Movement {
-        // A purchase is received into the tank it was bought for.
-        val t = purchase?.storeId?.let { p -> tanks.firstOrNull { it.id == p } } ?: currentTank()
+        // A purchase or transfer is received into the tank it was sent to.
+        val t = purchase?.goingTo?.let { p -> tanks.firstOrNull { it.id == p } } ?: currentTank()
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("receipt", t)
         val draft = Movement(id, "receipt", slip, null, null, null, null, null, null, null, null, litresMl, litresMl, expectedMl,
             null, reference.trim(), "", "", "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false,
@@ -232,6 +232,19 @@ class Tablet private constructor(context: Context) {
             photo?.path, false, storeId = destination.id)
         val m = saveSigned(draft, signoff, base("purchase", id, slip, litresMl, time).put("station_id", station.id)
             .put("reference", receiptNo.trim()).put("note", note.trim()).put("dest_store_id", destination.id), evidence)
+        changed()
+        return m
+    }
+
+    /** Fuel sent from the current tank to another store. It leaves this tank now and is on the way until received. */
+    fun transfer(destination: StoreRef, litresMl: Long, note: String, signoff: Signoff): Movement {
+        val t = currentTank()
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("transfer", t)
+        val draft = Movement(id, "transfer", slip, "store", null, null, null, null, null, null, null, litresMl, -litresMl,
+            null, null, "", "", note.trim(), "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, null, false,
+            storeId = t.id, destStoreId = destination.id)
+        val m = saveSigned(draft, signoff, base("transfer", id, slip, litresMl, time).put("store_id", t.id)
+            .put("dest_store_id", destination.id).put("note", note.trim()))
         changed()
         return m
     }

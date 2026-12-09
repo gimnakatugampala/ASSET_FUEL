@@ -136,7 +136,7 @@ def movement_detail(movement_id: str, user: User = Depends(current_user), db: Se
         # A purchase and the delivery that received it point at each other.
         "purchase": serialize.movement(db.get(Movement, m.purchase_id), names) if m.purchase_id else None,
         "delivery": next((serialize.movement(r, names) for r in db.scalars(
-            select(Movement).where(Movement.purchase_id == m.id))), None) if m.kind == "purchase" else None,
+            select(Movement).where(Movement.purchase_id == m.id))), None) if m.kind in ("purchase", "transfer") else None,
         "bought_at_store": m.device.store.code if m.kind == "purchase" and m.device and m.device.store else None,
     }
 

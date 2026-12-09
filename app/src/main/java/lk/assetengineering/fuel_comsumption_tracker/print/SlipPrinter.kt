@@ -36,6 +36,11 @@ import java.util.UUID
 object SlipPrinter {
     private val SPP: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
+    /** Set by the app: the code of a store from its id, for transfer slips. */
+    var storeCode: (String?) -> String = { it ?: "" }
+
+    private fun toStore(m: Movement) = storeCode(m.destStoreId).ifEmpty { "another store" }
+
     /** The lines of a slip, shared by the thermal printer and the screen preview. */
     fun lines(m: Movement, store: StoreInfo): List<Pair<String, String>> {
         val out = ArrayList<Pair<String, String>>()
@@ -61,6 +66,10 @@ object SlipPrinter {
                 out.add("Station" to (m.stationName ?: ""))
                 out.add("Receipt no." to m.reference)
                 out.add("Status" to "In transit")
+            }
+            "transfer" -> {
+                out.add("To store" to toStore(m))
+                out.add("Status" to "On the way")
             }
         }
         m.amountCents?.let { out.add("Amount" to "Rs ${Fuel.rupees(it)}") }
@@ -116,6 +125,7 @@ object SlipPrinter {
         }
         m.amountCents?.let { remarks.add("Amount Rs ${Fuel.rupees(it)}") }
         if (m.kind == "purchase") remarks.add("In transit. Not in stock until received.")
+        if (m.kind == "transfer") remarks.add("Sent to ${toStore(m)}. In its stock when received there.")
         if (m.purchaseId != null) m.expectedMl?.let { remarks.add("Bought ${Fuel.litresWithUnit(it)}, received ${Fuel.litresWithUnit(m.litresMl)}") }
         else m.expectedMl?.let { remarks.add("Delivery note ${Fuel.litresWithUnit(it)}") }
         if (m.noPhotoReason.isNotBlank()) remarks.add("No photo: ${m.noPhotoReason}")
@@ -126,13 +136,13 @@ object SlipPrinter {
         }
         val day = Fuel.date(m.occurredAt)
         val first = when {
-            m.kind == "purchase" || m.purchaseId != null -> "Carried by"
+            m.kind == "purchase" || m.kind == "transfer" || m.purchaseId != null -> "Carried by"
             m.kind == "receipt" -> "Delivered by"
             m.destType == "site" -> "Collected by"
             else -> "Requested by"
         }
         out.add(Part.SignOff(first, m.requestedByName, m.requestedByTitle, signature("requested"), m.signed("requested"), day))
-        out.add(Part.SignOff(when (m.kind) { "receipt" -> "Received by"; "purchase" -> "Bought by"; else -> "Issued by" },
+        out.add(Part.SignOff(when (m.kind) { "receipt" -> "Received by"; "purchase" -> "Bought by"; "transfer" -> "Sent by"; else -> "Issued by" },
             m.recordedByName ?: "", "Storekeeper",
             signature("issued"), m.signed("issued"), day))
         if (m.certifiedByName.isNotBlank() || m.signed("certified")) {

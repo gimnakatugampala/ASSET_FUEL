@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 
+import pytest
 from conftest import at, issue, login, sync, uid
 
 from assetfuel import bc
@@ -575,3 +576,39 @@ def test_store_and_location_cannot_close_while_in_use(client, setup, admin):
     # An empty store with nobody on it closes.
     empty = client.post("/api/v1/admin/stores", headers=admin, json={"code": "VIC-FUEL9", "name": "Spare", "location_code": "KDW-FUEL1"}).json()
     assert client.patch(f"/api/v1/admin/stores/{empty['id']}", headers=admin, json={"active": False}).status_code == 200
+
+
+# ---------------------------------------------------------------- transfers between stores
+
+def test_transfer_on_the_way_then_received_with_loss(client, setup, admin):
+    from datetime import datetime, timedelta, timezone
+    from assetfuel import alerts as rules
+    ok = lambda r: (r.status_code == 200 or pytest.fail(r.text)) and r.json()
+    site = ok(client.post("/api/v1/admin/stores", headers=admin, json={"code": "VIC-FUEL1", "name": "Victoria site tank",
+                                                                       "location_code": "VIC01"}))
+    code = ok(client.post(f"/api/v1/admin/stores/{site['id']}/enroll-code", headers=admin))["code"]
+    tab2 = {"Authorization": f"Bearer {ok(client.post('/api/v1/tablet/enroll', json={'code': code, 'device_name': 'Site tab'}))['token']}"}
+    send = {"id": uid(), "kind": "transfer", "slip_no": "TRF-KDW-A00001", "occurred_at": at(30), "litres_ml": 500_000,
+            "dest_store_id": site["id"], "recorded_by": setup["keeper"]["id"]}
+    out = sync(client, setup, movements=[send])
+    assert out["accepted"] == [send["id"]] and out["store"]["stock_ml"] == 500_000  # left the main store at once
+    seen = client.post("/api/v1/tablet/sync", headers=tab2, json={"cursor": 0}).json()
+    assert [m["slip_no"] for m in seen["movements"] if m["kind"] == "transfer"] == ["TRF-KDW-A00001"]
+    assert seen["store"]["stock_ml"] == 0  # not in the site's stock until received
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc))
+        db.commit()
+    assert _alerts(client, admin, "transit_overdue")
+    blockers = client.get(f"/api/v1/admin/stores/{site['id']}/close-check", headers=admin).json()["blockers"]
+    assert any("on the way" in b for b in blockers)
+    got = {"id": uid(), "kind": "receipt", "slip_no": "GRN-VIC-A00001", "occurred_at": at(1), "litres_ml": 470_000,
+           "purchase_id": send["id"], "reference": "TRF-KDW-A00001"}
+    r = client.post("/api/v1/tablet/sync", headers=tab2, json={"cursor": 0, "movements": [got]}).json()
+    assert r["accepted"] == [got["id"]] and r["store"]["stock_ml"] == 470_000
+    loss = _alerts(client, admin, "transit_loss")
+    assert len(loss) == 1 and "30 L" in loss[0]["title"] and "Sent 500" in loss[0]["detail"]
+    detail = client.get(f"/api/v1/admin/movements/{send['id']}", headers=admin).json()
+    assert detail["delivery"]["slip_no"] == "GRN-VIC-A00001" and detail["movement"]["dest_store_code"] == "VIC-FUEL1"
+    # The main store cannot receive its own transfer, and it cannot be received twice.
+    again = dict(got, id=uid(), slip_no="GRN-VIC-A00002")
+    assert "already received" in client.post("/api/v1/tablet/sync", headers=tab2, json={"cursor": 0, "movements": [again]}).json()["rejected"][0]["reason"]

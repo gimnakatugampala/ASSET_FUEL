@@ -255,7 +255,7 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
     val receipt = rememberReceiptState()
     val purchase: Movement? = expectedList.firstOrNull { it.id == purchaseId }
     // A purchase goes into the tank it was bought for; anything else into the chosen tank.
-    val store = purchase?.storeId?.let { id -> tablet.tanks.firstOrNull { it.id == id } } ?: tablet.tank
+    val store = purchase?.goingTo?.let { id -> tablet.tanks.firstOrNull { it.id == id } } ?: tablet.tank
     val ml = Fuel.parseMl(text)
     val expectedMl = purchase?.litresMl ?: Fuel.parseMl(expected)
     // An expected delivery already has its station receipt; other deliveries need the delivery note photo or a reason.
@@ -272,8 +272,9 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                 if (expectedList.isNotEmpty()) {
                     Hint("Expected deliveries")
                     for (p in expectedList) {
-                        ListRow("truck", "In transit · ${Fuel.litresWithUnit(p.litresMl)} · receipt ${p.reference}",
-                            listOfNotNull(if (tablet.manyTanks) "for ${tablet.storeCode(p.storeId)}" else null, p.stationName,
+                        ListRow("truck", if (p.kind == "transfer") "On the way from ${tablet.storeCode(p.storeId)} · ${Fuel.litresWithUnit(p.litresMl)}"
+                            else "In transit · ${Fuel.litresWithUnit(p.litresMl)} · receipt ${p.reference}",
+                            listOfNotNull(if (tablet.manyTanks) "for ${tablet.storeCode(p.goingTo)}" else null, p.stationName,
                                 Fuel.shortWhen(p.occurredAt), p.slipNo).joinToString(" · "), selected = p.id == purchaseId,
                             onClick = { purchaseId = if (purchaseId == p.id) null else p.id }) {}
                     }
@@ -295,7 +296,7 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                 val litres = ml!!
                 val photo = if (purchase == null) receipt.photo else null
                 val evidence = if (purchase == null) receipt.evidence(null, "") else lk.assetengineering.fuel_comsumption_tracker.data.Evidence.NONE
-                val ref = purchase?.let { "${it.slipNo} / receipt ${it.reference}" } ?: reference
+                val ref = purchase?.let { if (it.kind == "transfer") "${it.slipNo} from ${tablet.storeCode(it.storeId)}" else "${it.slipNo} / receipt ${it.reference}" } ?: reference
                 val arrived = purchase
                 nav.go(Route.Sign("Add fuel", "Add to ${store?.code ?: "the store"}", litres,
                     listOfNotNull(ref.trim().takeIf { it.isNotEmpty() }?.let { if (arrived != null) it else "PO / delivery note $it" },
@@ -309,6 +310,53 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
             Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth(), keyHeight = 72.dp)
             if (purchase != null) PlainButton("Received all ${Fuel.litresWithUnit(purchase.litresMl)}") { text = keypadText(purchase.litresMl) }
             PlainButton("Cancel") { nav.home() }
+        })
+    }
+}
+
+// ---------------------------------------------------------------- Send fuel to another store (transfer)
+
+@Composable
+fun TransferScreen(tablet: Tablet, nav: Nav, actions: Actions) {
+    val from = tablet.tank
+    val stores = remember(tablet.version, from?.id) { tablet.stores().filter { it.id != from?.id } }
+    var storeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var barrels by rememberSaveable { mutableStateOf("") }
+    val destination = stores.firstOrNull { it.id == storeId }
+    val ml = Fuel.parseMl(text)
+    val stock = tablet.stockMl()
+    val ready = destination != null && ml != null && ml > 0
+
+    Screen("Send fuel to another store", onBack = { nav.back() }, onHome = { nav.home() }, context = "From ${from?.code ?: ""}") {
+        TwoColumns(leftWeight = 1.3f, rightWeight = 1f, left = {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TankPicker(tablet, actions, "From tank")
+                Hint("Which store is the fuel going to?")
+                if (stores.isEmpty()) Hint("No other store is set up. Ask your supervisor.")
+                for (s in stores) ListRow("stock", s.code, s.name, selected = s.id == storeId, onClick = { storeId = s.id }) {}
+                Field("Barrels (optional)", barrels, { barrels = it.filter { c -> c.isDigit() }.take(3) }, numeric = true)
+                if (ml != null && ml > stock) Banner("More than the recorded stock (${Fuel.litresWithUnit(stock)}). Check the litres.", Tone.Warn)
+                Card(Modifier.fillMaxWidth(), color = AF.Mint) {
+                    Text("On the way until the other store receives it", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
+                    Text("It leaves this store's stock now. The other store checks the litres with Add fuel; any shortfall goes to the admin.",
+                        fontSize = 15.sp, color = AF.Ink)
+                }
+            }
+        }, right = {
+            Text("Litres sent", fontSize = 16.sp, color = AF.Muted)
+            LitresPanel(text)
+            Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth().weight(1f), keyHeight = 60.dp)
+            GoldButton("Next: sign", enabled = ready) {
+                val litres = ml!!
+                val to = destination!!
+                val note = barrels.takeIf { it.isNotEmpty() }?.let { "$it barrel${if (it == "1") "" else "s"}" } ?: ""
+                nav.go(Route.Sign("Send fuel", "Send to ${to.code}", litres,
+                    listOfNotNull("From ${from?.code ?: ""}", note.ifEmpty { null }, "Stock after: ${Fuel.litresWithUnit(stock - litres)}"),
+                    Party.Carrier, null, "Storekeeper (sent by)") { signoff ->
+                    tablet.transfer(to, litres, note, signoff)
+                })
+            }
         })
     }
 }

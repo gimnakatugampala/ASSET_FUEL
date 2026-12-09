@@ -42,7 +42,7 @@ class EnrollIn(BaseModel):
 
 class MovementIn(BaseModel):
     id: str
-    kind: str  # receipt | issue | outside | purchase
+    kind: str  # receipt | issue | outside | purchase | transfer
     slip_no: str = Field(min_length=3, max_length=40)
     occurred_at: int
     litres_ml: int = Field(gt=0, le=MAX_ML)
@@ -72,8 +72,8 @@ class MovementIn(BaseModel):
     ocr_text: str = Field(default="", max_length=4000)
     no_photo_reason: str = Field(default="", max_length=200)
     photo_fingerprint: str = Field(default="", max_length=16)
-    dest_store_id: str | None = None  # purchase: the store the barrels go to (default: this tablet's store)
-    purchase_id: str | None = None  # receipt: the purchase in transit that arrived
+    dest_store_id: str | None = None  # purchase or transfer: the store the fuel goes to
+    purchase_id: str | None = None  # receipt: the purchase or transfer in transit that arrived
     store_id: str | None = None  # the tank it was issued from or received into (default: the tablet's own tank)
 
 
@@ -233,12 +233,13 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
         m.expected_ml = data.expected_ml
         if data.purchase_id:
             purchase = db.get(Movement, data.purchase_id)
-            if purchase is None or purchase.kind != "purchase":
-                raise Rejected("Upload the purchase before its delivery")
-            if purchase.store_id != store.id:
-                raise Rejected(f"Purchase {purchase.slip_no} is going to another store")
+            if purchase is None or purchase.kind not in ("purchase", "transfer"):
+                raise Rejected("Upload the purchase or transfer before its delivery")
+            going_to = purchase.dest_store_id if purchase.kind == "transfer" else purchase.store_id
+            if going_to != store.id:
+                raise Rejected(f"{purchase.slip_no} is going to another store")
             if db.scalar(select(Movement.id).where(Movement.purchase_id == purchase.id)):
-                raise Rejected(f"Purchase {purchase.slip_no} was already received")
+                raise Rejected(f"{purchase.slip_no} was already received")
             m.purchase_id = purchase.id
             if m.expected_ml is None:
                 m.expected_ml = purchase.litres_ml
@@ -282,6 +283,16 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
         m.store_id, m.station_id = destination.id, station.id
         m.duplicate_receipt = _receipt_used(db, station.id, m.reference)
         m.erp_status = "not_needed"  # BC gets the receipt (GRN) when it arrives
+    elif data.kind == "transfer":
+        destination = db.get(Store, data.dest_store_id or "")
+        if destination is None or not destination.active:
+            raise Rejected("Choose the store the fuel goes to")
+        if destination.id == store.id:
+            raise Rejected("Choose a different store to send the fuel to")
+        # Leaves this store's stock now; enters the other store's stock when its tablet receives it.
+        m.store_delta_ml = -data.litres_ml
+        m.dest_type, m.dest_store_id = "store", destination.id
+        m.erp_status = "pending"  # the office posts a transfer in BC
     else:
         raise Rejected("Unknown entry type")
     m.revision = next_revision(db)
@@ -414,7 +425,8 @@ def sync(body: SyncIn, device: Device = Depends(current_device), db: Session = D
     # Every changed storekeeper is sent, so a tablet also learns when someone moves away from its store.
     keepers = db.scalars(select(User).where(User.role == "storekeeper", User.revision > cursor)).all()
     movements = db.scalars(select(Movement).where(Movement.revision > cursor, or_(
-        Movement.store_id.in_(tank_ids), Movement.device_id == device.id)).order_by(Movement.revision).limit(500)).all()
+        Movement.store_id.in_(tank_ids), Movement.dest_store_id.in_(tank_ids), Movement.device_id == device.id))
+        .order_by(Movement.revision).limit(500)).all()
     counts = db.scalars(select(StockCount).where(StockCount.revision > cursor, StockCount.store_id.in_(tank_ids))).all()
     corrections = db.scalars(select(CorrectionRequest).join(Movement, CorrectionRequest.movement_id == Movement.id)
                              .where(CorrectionRequest.revision > cursor, Movement.store_id.in_(tank_ids))).all()

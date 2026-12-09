@@ -148,9 +148,11 @@ class Station(Revisioned, Base):
 class Movement(Base):
     """One physical fuel event, written once by a tablet (or by an admin approval).
 
-    kinds: opening, receipt, issue, outside, purchase, adjustment
+    kinds: opening, receipt, issue, outside, purchase, transfer, adjustment
     A purchase is fuel bought at a station for barrels: it is "in transit" (no stock change) until the
     destination store receives it with a receipt that points back to it (purchase_id).
+    A transfer sends fuel from one store (store_id, stock goes down at once) to another (dest_store_id);
+    it is "on the way" until the receiving store records a receipt pointing back to it (purchase_id).
     Store stock = sum(store_delta_ml). Asset fuel = sum(asset_delta_ml).
     Corrections never edit a row; they add an `adjustment` row linked by `corrects_id`.
     """
@@ -160,7 +162,8 @@ class Movement(Base):
     kind: Mapped[str] = mapped_column(String(12), index=True)
     slip_no: Mapped[str] = mapped_column(String(40), unique=True)
     store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"), index=True)
-    dest_type: Mapped[str | None] = mapped_column(String(10))  # asset | site (issues only)
+    dest_type: Mapped[str | None] = mapped_column(String(10))  # asset | site (issues) | store (transfers)
+    dest_store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"), index=True)  # transfer: receiving store
     asset_id: Mapped[str | None] = mapped_column(ForeignKey("asset.id"), index=True)
     dest_location_code: Mapped[str | None] = mapped_column(String(20))
     station_id: Mapped[str | None] = mapped_column(ForeignKey("station.id"))
@@ -208,7 +211,8 @@ class Movement(Base):
     erp_linked_by: Mapped[str | None] = mapped_column(String(20))  # auto | manual
     erp_posted_at: Mapped[datetime | None] = mapped_column(UTC())
 
-    store: Mapped[Store | None] = relationship()
+    store: Mapped[Store | None] = relationship(foreign_keys=[store_id])
+    dest_store: Mapped[Store | None] = relationship(foreign_keys=[dest_store_id])
     asset: Mapped[Asset | None] = relationship()
     station: Mapped[Station | None] = relationship()
     recorder: Mapped[User | None] = relationship()
