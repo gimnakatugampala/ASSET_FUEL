@@ -202,12 +202,29 @@ def _check_receipt_evidence(db: Session, m: Movement) -> None:
 
 
 def check_photo_copy(db: Session, m: Movement, sha256: str) -> None:
-    """The exact same photo file uploaded for two entries."""
-    other = db.scalar(select(Photo.movement_id).where(Photo.sha256 == sha256, Photo.movement_id != m.id))
+    """The exact same photo file uploaded for two entries (as the original or as added evidence)."""
+    from .models import Evidence
+    other = db.scalar(select(Photo.movement_id).where(Photo.sha256 == sha256, Photo.movement_id != m.id)) or \
+        db.scalar(select(Evidence.movement_id).where(Evidence.sha256 == sha256, Evidence.movement_id != m.id))
     if other:
         first = db.get(Movement, other)
         raise_alert(db, "photo_reused", "high", f"{m.slip_no}: the same photo file is on {first.slip_no if first else 'another entry'}",
                     "Two entries were saved with one photo.", m.id, movement_id=m.id, asset_id=m.asset_id, store_id=m.store_id)
+
+
+def check_evidence_fingerprint(db: Session, m: Movement, fingerprint: str) -> None:
+    """A photo added later that looks like the receipt of another entry."""
+    if not fingerprint:
+        return
+    since = m.occurred_at - timedelta(days=FINGERPRINT_DAYS)
+    others = db.execute(select(Movement.id, Movement.slip_no, Movement.photo_fingerprint).where(
+        Movement.photo_fingerprint != "", Movement.id != m.id, Movement.occurred_at >= since)).all()
+    for _, other_slip, other_fp in others:
+        if _hamming(other_fp, fingerprint) <= FINGERPRINT_DISTANCE:
+            raise_alert(db, "photo_reused", "high", f"{m.slip_no}: the photo added later matches {other_slip}",
+                        f"A photo added to {m.slip_no} looks like the receipt saved with {other_slip}.",
+                        f"ev:{m.id}:{fingerprint}", movement_id=m.id, asset_id=m.asset_id, store_id=m.store_id)
+            return
 
 
 def _check_refuel(db: Session, m: Movement, asset: Asset) -> None:

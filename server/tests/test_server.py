@@ -642,3 +642,35 @@ def test_barrel_register_status_and_loss_approval(client, setup, admin):
     listed = {b["code"]: b for b in client.get(f"/api/v1/admin/barrels?store_id={store_id}", headers=admin).json()}
     assert listed["AF-B-000001"]["status"] == "at_site" and listed["AF-B-000001"]["site_code"] == "VIC01"
     assert "already lost" in sync(client, setup, barrel_events=[ev(b2, "empty")])["rejected"][0]["reason"]
+
+
+# ---------------------------------------------------------------- evidence history
+
+def test_photo_added_later_keeps_the_original(client, setup, admin):
+    entry = outside(setup, 48, "88231", no_photo_reason="Tablet camera not working")
+    sync(client, setup, movements=[entry])
+    assert len(_alerts(client, admin, "no_photo")) == 1
+    ask = client.post(f"/api/v1/admin/movements/{entry['id']}/evidence-requests", headers=admin, json={"note": "Send the receipt photo"})
+    assert ask.status_code == 200
+    seen = sync(client, setup)
+    assert [r["status"] for r in seen["evidence_requests"]] == ["open"]
+    ev = {"id": uid(), "movement_id": entry["id"], "note": "Receipt found", "read_litres_ml": 48_000, "read_reference": "88231",
+          "photo_fingerprint": "0f0f0f0f0f0f0f0f", "occurred_at": at(0), "recorded_by": setup["keeper"]["id"]}
+    out = sync(client, setup, evidence=[ev], cursor=seen["cursor"])
+    assert out["accepted"] == [ev["id"]] and out["evidence_requests"][0]["status"] == "done"
+    jpeg = b"\xff\xd8\xff\xe0" + b"later" * 50
+    assert client.put(f"/api/v1/tablet/evidence/{ev['id']}/photo", headers=setup["tablet"], content=jpeg).status_code == 200
+    history = client.get(f"/api/v1/admin/movements/{entry['id']}/evidence", headers=admin).json()
+    assert history["original"]["has_photo"] is False and history["original"]["no_photo_reason"]
+    assert history["items"][0]["has_photo"] and history["items"][0]["recorded_by_name"] == "Sunil"
+    assert client.get(f"/api/v1/admin/evidence/{ev['id']}/photo", headers=admin).content == jpeg
+    # Reviewing closes the evidence alerts but never changes litres.
+    r = client.post(f"/api/v1/admin/movements/{entry['id']}/evidence-reviewed", headers=admin, json={"note": "Photo matches"})
+    assert r.status_code == 200 and _alerts(client, admin, "no_photo") == []
+    detail = client.get(f"/api/v1/admin/movements/{entry['id']}", headers=admin).json()["movement"]
+    assert detail["litres_ml"] == 48_000 and detail["evidence_reviewed_at"]
+    # The same photo file on another entry is flagged.
+    other = outside(setup, 20, "99001")
+    sync(client, setup, movements=[other])
+    client.put(f"/api/v1/tablet/movements/{other['id']}/photo", headers=setup["tablet"], content=jpeg)
+    assert any("99001" in a["detail"] or other["slip_no"] in a["title"] for a in _alerts(client, admin, "photo_reused"))

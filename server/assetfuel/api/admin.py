@@ -21,7 +21,7 @@ from ..db import get_db
 from ..deps import admin_user, current_user
 from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
                       next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
-from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
+from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, Evidence, EvidenceRequest, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
                       MeterReading, Movement, Photo, Setting, Signature, Station, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
@@ -148,6 +148,63 @@ def movement_photo(movement_id: str, user: User = Depends(current_user), db: Ses
     if not path.is_file():
         raise HTTPException(404, "The photo file is missing on the server")
     return FileResponse(path, media_type=photo.mime, headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/movements/{movement_id}/evidence")
+def evidence_history(movement_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Everything kept as proof for one entry, oldest first. Nothing in it is ever replaced."""
+    m = _get(db, Movement, movement_id, "Entry")
+    names = _names(db)
+    original = db.get(Photo, m.id)
+    items = db.scalars(select(Evidence).where(Evidence.movement_id == m.id).order_by(Evidence.occurred_at)).all()
+    asks = db.scalars(select(EvidenceRequest).where(EvidenceRequest.movement_id == m.id).order_by(EvidenceRequest.requested_at)).all()
+    return {
+        "original": {"has_photo": original is not None, "no_photo_reason": m.no_photo_reason, "read_litres_ml": m.read_litres_ml,
+                     "read_reference": m.read_reference, "read_amount_cents": m.read_amount_cents,
+                     "uploaded_at": serialize.dt_to_ms(original.uploaded_at) if original else None},
+        "items": [serialize.evidence(e, names) for e in items],
+        "requests": [{**serialize.evidence_request(r), "requested_by_name": names.get(r.requested_by or "")} for r in asks],
+        "reviewed_at": serialize.dt_to_ms(m.evidence_reviewed_at) if m.evidence_reviewed_at else None,
+        "reviewed_by_name": names.get(m.evidence_reviewed_by or ""),
+    }
+
+
+@router.get("/evidence/{evidence_id}/photo")
+def evidence_photo(evidence_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    e = _get(db, Evidence, evidence_id, "Photo")
+    if not e.path or not Path(e.path).is_file():
+        raise HTTPException(404, "The photo has not reached the server yet")
+    return FileResponse(e.path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+class EvidenceAskIn(BaseModel):
+    note: str = Field(min_length=2, max_length=250)
+
+
+@router.post("/movements/{movement_id}/evidence-requests")
+def ask_for_photo(movement_id: str, body: EvidenceAskIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Ask the storekeeper for a (clearer) photo. It shows on the store's tablet until a photo is added."""
+    m = _get(db, Movement, movement_id, "Entry")
+    if db.scalar(select(EvidenceRequest.id).where(EvidenceRequest.movement_id == m.id, EvidenceRequest.status == "open")):
+        raise HTTPException(400, "A photo was already asked for")
+    r = EvidenceRequest(movement_id=m.id, note=body.note.strip(), requested_by=user.id, revision=next_revision(db))
+    db.add(r)
+    audit(db, user.id, "evidence.requested", m.slip_no, body.note)
+    db.commit()
+    return serialize.evidence_request(r)
+
+
+@router.post("/movements/{movement_id}/evidence-reviewed")
+def mark_evidence_reviewed(movement_id: str, body: EvidenceAskIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """The admin checked the photos and values. Closes the "no photo" and "changed by hand" alerts of this entry.
+    Litres and stock are never changed by a review; that needs a correction."""
+    m = _get(db, Movement, movement_id, "Entry")
+    m.evidence_reviewed_by, m.evidence_reviewed_at = user.id, datetime.now(timezone.utc)
+    for rule in ("no_photo", "reading_changed"):
+        alerts.resolve_where(db, user.id, f"Evidence reviewed: {body.note}", rule=rule, movement_id=m.id)
+    audit(db, user.id, "evidence.reviewed", m.slip_no, body.note)
+    db.commit()
+    return {"reviewed_at": serialize.dt_to_ms(m.evidence_reviewed_at)}
 
 
 class ErpLinkIn(BaseModel):

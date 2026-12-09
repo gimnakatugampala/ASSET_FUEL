@@ -213,12 +213,15 @@ class Movement(Base):
     erp_entry_no: Mapped[int | None] = mapped_column(BigInteger)
     erp_linked_by: Mapped[str | None] = mapped_column(String(20))  # auto | manual
     erp_posted_at: Mapped[datetime | None] = mapped_column(UTC())
+    # The admin looked at the photo and evidence history and found it in order.
+    evidence_reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    evidence_reviewed_at: Mapped[datetime | None] = mapped_column(UTC())
 
     store: Mapped[Store | None] = relationship(foreign_keys=[store_id])
     dest_store: Mapped[Store | None] = relationship(foreign_keys=[dest_store_id])
     asset: Mapped[Asset | None] = relationship()
     station: Mapped[Station | None] = relationship()
-    recorder: Mapped[User | None] = relationship()
+    recorder: Mapped[User | None] = relationship(foreign_keys=[recorded_by])
     device: Mapped["Device | None"] = relationship()
 
     __table_args__ = (Index("ix_movement_asset_time", "asset_id", "occurred_at"),)
@@ -283,6 +286,45 @@ class Photo(Base):
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(Integer)
     uploaded_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+
+
+class Evidence(Base):
+    """A photo added to an entry after it was saved: a clearer receipt, the missing receipt, or proof for a
+    correction. Append-only: the original photo and the saved values never change; each addition is a new version."""
+    __tablename__ = "evidence"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, unique=True)
+    movement_id: Mapped[str] = mapped_column(ForeignKey("movement.id"), index=True)
+    request_id: Mapped[str | None] = mapped_column(ForeignKey("evidence_request.id"))
+    note: Mapped[str] = mapped_column(String(250), default="")
+    read_litres_ml: Mapped[int | None] = mapped_column(BigInteger)  # what the camera read on this photo
+    read_reference: Mapped[str] = mapped_column(String(80), default="")
+    read_amount_cents: Mapped[int | None] = mapped_column(BigInteger)
+    ocr_text: Mapped[str] = mapped_column(Text, default="")
+    photo_fingerprint: Mapped[str] = mapped_column(String(16), default="")
+    path: Mapped[str | None] = mapped_column(String(300))
+    sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    size: Mapped[int | None] = mapped_column(Integer)
+    recorded_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    device_id: Mapped[str | None] = mapped_column(ForeignKey("device.id"))
+    occurred_at: Mapped[datetime] = mapped_column(UTC())
+    received_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    movement: Mapped[Movement] = relationship()
+
+
+class EvidenceRequest(Base):
+    """The admin asks the storekeeper for a (better) photo of an entry. It shows on the tablet until a photo arrives."""
+    __tablename__ = "evidence_request"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    revision: Mapped[int] = mapped_column(BigInteger, unique=True)
+    movement_id: Mapped[str] = mapped_column(ForeignKey("movement.id"), index=True)
+    note: Mapped[str] = mapped_column(String(250), default="")
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open | done | cancelled
+    requested_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    requested_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    done_at: Mapped[datetime | None] = mapped_column(UTC())
+    movement: Mapped[Movement] = relationship()
 
 
 class Signature(Base):
