@@ -34,6 +34,9 @@ class Settings:
     timezone: ZoneInfo = field(default_factory=lambda: ZoneInfo(_env("ASSET_FUEL_TIMEZONE", "Asia/Colombo")))
     admin_token_hours: int = field(default_factory=lambda: int(_env("ASSET_FUEL_ADMIN_TOKEN_HOURS", "12")))
     cors_origins: list[str] = field(default_factory=lambda: _env_list("ASSET_FUEL_CORS_ORIGINS"))
+    # Optional: the built admin web app (its dist folder). The server then serves it at "/", so one
+    # address works for the admin app, station logins and tablets.
+    admin_dir: str = field(default_factory=lambda: _env("ASSET_FUEL_ADMIN_DIR"))
     run_jobs: bool = field(default_factory=lambda: _env("ASSET_FUEL_RUN_JOBS", "1") == "1")
 
     # Business Central (read only). Leave the base URL empty to switch the link off.
