@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { get, patch, post, type Location, type StoreWithDevices } from "../api";
+import { download, get, patch, post, type Location, type MeterReading, type Store, type StoreWithDevices } from "../api";
 import { ago, isoDay, litres, when } from "../format";
 import { isAdmin } from "../App";
 import { Badge, Empty, ErrorBanner, Field, KV, Row, Screen, Switch, toast, useAction, useLoad } from "../ui";
@@ -8,24 +8,37 @@ import { Badge, Empty, ErrorBanner, Field, KV, Row, Screen, Switch, toast, useAc
 export default function Stores() {
   const { data, error } = useLoad<StoreWithDevices[]>("/admin/stores");
   const nav = useNavigate();
+  const action = useAction();
+  const active = data?.filter((s) => s.active) ?? [];
+  // Tanks of one location share its tablets, so they are listed together.
+  const tabletsAt = (location: string) => (data ?? []).filter((x) => x.location_code === location).flatMap((x) => x.devices).filter((d) => d.active).length;
   return (
-    <Screen title="Stores and tablets" back="/setup">
-      <ErrorBanner error={error} />
+    <Screen title="Stores, tanks and tablets" back="/setup">
+      <ErrorBanner error={error ?? action.error} />
       {data && data.length === 0 && <Empty>Add the first store. A store is a tank or barrel point that a storekeeper gives fuel from.</Empty>}
       {data?.map((s) => (
         <Row key={s.id} icon="store" to={`/setup/stores/${s.id}`} title={`${s.code} · ${litres(s.stock_ml)}`}
-          sub={`${s.name} · ${s.devices.filter((d) => d.active).length} tablet(s) · ${s.active ? "active" : "closed"}`}
+          sub={`${s.name} · ${s.location_code} · ${litres(s.issued_today_ml ?? 0)} given today · ${tabletsAt(s.location_code)} tablet(s)${s.has_meter ? " · pump meter" : ""}${s.active ? "" : " · closed"}`}
           right={(s.stock_ml ?? 0) < 0 ? <Badge kind="high">Below zero</Badge> : undefined} />
       ))}
-      {isAdmin() && <div className="actions"><button className="btn primary" onClick={() => nav("/setup/stores/new")}>Add store</button></div>}
+      <p className="note">A tablet gives fuel from every tank at its location. Stick a tank QR label on each tank or pump so the storekeeper scans which one the fuel came from.</p>
+      <div className="actions">
+        {active.length > 0 && <button className="btn" disabled={action.busy} onClick={() => action.run(() => tankLabels(active))}>Print tank QR labels</button>}
+        {isAdmin() && <button className="btn primary" onClick={() => nav("/setup/stores/new")}>Add store</button>}
+      </div>
     </Screen>
   );
+}
+
+function tankLabels(stores: Store[]) {
+  const name = stores.length === 1 ? stores[0].code : "tanks";
+  return download("POST", "/admin/stores/labels.pdf", `tank-labels-${name}.pdf`, { store_ids: stores.map((s) => s.id) });
 }
 
 export function StoreForm() {
   const nav = useNavigate();
   const [locations, setLocations] = useState<Location[]>([]);
-  const [f, setF] = useState({ code: "", name: "", location_code: "", bc_location_code: "", capacity_litres: "", opening_litres: "", opening_date: isoDay() });
+  const [f, setF] = useState({ code: "", name: "", location_code: "", bc_location_code: "", capacity_litres: "", opening_litres: "", opening_date: isoDay(), has_meter: false });
   const action = useAction();
   useEffect(() => { get<Location[]>("/admin/locations").then(setLocations).catch(() => undefined); }, []);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
@@ -33,6 +46,7 @@ export function StoreForm() {
     const s = await post<{ id: string }>("/admin/stores", {
       code: f.code, name: f.name, location_code: f.location_code, bc_location_code: f.bc_location_code || null,
       capacity_litres: f.capacity_litres ? Number(f.capacity_litres) : null, opening_litres: Number(f.opening_litres || 0), opening_date: f.opening_date || null,
+      has_meter: f.has_meter,
     });
     toast("Store saved. Now create a tablet setup code.");
     nav(`/setup/stores/${s.id}`, { replace: true });
@@ -53,6 +67,8 @@ export function StoreForm() {
         <Field label="Opening stock (L)"><input inputMode="decimal" value={f.opening_litres} onChange={set("opening_litres")} /></Field>
       </div>
       <Field label="Opening stock is as at the start of" hint="Use the day the paper ledger balance was taken"><input type="date" value={f.opening_date} onChange={set("opening_date")} /></Field>
+      <Row title="The pump has a litre meter" sub="The storekeeper reads it at the start and end of each day; the app compares it with the slips."
+        right={<Switch on={f.has_meter} label="Pump meter" onChange={(v) => setF({ ...f, has_meter: v })} />} />
       <ErrorBanner error={action.error} />
       <div className="actions"><button className="btn primary" disabled={!f.code || !f.name || !f.location_code || action.busy} onClick={save}>Save store</button></div>
     </Screen>
@@ -70,11 +86,18 @@ export function StoreDetail() {
   const makeCode = () => action.run(async () => setCode(await post(`/admin/stores/${s.id}/enroll-code`)));
   const setDevice = (deviceId: string, active: boolean) => action.run(async () => { await patch(`/admin/devices/${deviceId}`, { active }); await reload(); });
   const setStore = (active: boolean) => action.run(async () => { await patch(`/admin/stores/${s.id}`, { active }); await reload(); });
+  const setMeter = (has_meter: boolean) => action.run(async () => { await patch(`/admin/stores/${s.id}`, { has_meter }); await reload(); });
   return (
     <Screen title={s.code} back>
       <KV rows={[["Name", s.name], ["Location", `${s.location_code} · ${s.location_name}`], ["BC location", s.bc_location_code], ["Fuel", s.fuel],
-        ["Recorded stock", litres(s.stock_ml)], ["Capacity", s.capacity_ml ? litres(s.capacity_ml) : null]]} />
+        ["Recorded stock", litres(s.stock_ml)], ["Given today", litres(s.issued_today_ml ?? 0)],
+        ["Capacity", s.capacity_ml ? litres(s.capacity_ml) : null]]} />
       <ErrorBanner error={action.error} />
+      <div className="actions"><button className="btn" disabled={action.busy} onClick={() => action.run(() => tankLabels([s]))}>Print tank QR label</button></div>
+      <p className="section">Pump meter</p>
+      <Row title="The pump has a litre meter" sub="Start and end of day readings are compared with the slips from this tank."
+        right={admin ? <Switch on={!!s.has_meter} label="Pump meter" onChange={setMeter} /> : (s.has_meter ? "Yes" : "No")} />
+      {s.has_meter && <MeterReadings storeId={s.id} />}
       <p className="section">Tablets</p>
       {s.devices.length === 0 && <p className="note">No tablet yet.</p>}
       {s.devices.map((d) => (
@@ -91,5 +114,33 @@ export function StoreDetail() {
       )}
       {admin && <div className="actions"><button className="btn danger" onClick={() => setStore(!s.active)}>{s.active ? "Close this store" : "Open this store again"}</button></div>}
     </Screen>
+  );
+}
+
+/** Pump meter readings of one tank: litres the pump moved between readings against litres on the slips. */
+function MeterReadings({ storeId }: { storeId: string }) {
+  const { data, error } = useLoad<{ readings: MeterReading[]; tolerance_ml: number }>(`/admin/stores/${storeId}/meters?days=30`);
+  if (error) return <ErrorBanner error={error} />;
+  if (!data) return null;
+  if (data.readings.length === 0) return <p className="note">No readings in the last 30 days.</p>;
+  return (
+    <table className="readsaved meters">
+      <thead><tr><th>Read at</th><th>Meter</th><th>Pumped</th><th>On slips</th><th>Gap</th></tr></thead>
+      <tbody>
+        {data.readings.map((r) => {
+          const gap = r.pumped_ml !== undefined && r.issued_ml !== undefined ? r.pumped_ml - r.issued_ml : null;
+          const bad = gap !== null && (Math.abs(gap) > data.tolerance_ml || (r.pumped_ml ?? 0) < 0);
+          return (
+            <tr key={r.id} className={bad ? "changed" : undefined}>
+              <td>{when(r.occurred_at)}{r.recorded_by_name ? ` · ${r.recorded_by_name}` : ""}{r.note ? ` · ${r.note}` : ""}</td>
+              <td>{litres(r.reading_ml)}</td>
+              <td>{r.pumped_ml === undefined ? "" : litres(r.pumped_ml)}</td>
+              <td>{r.issued_ml === undefined ? "" : litres(r.issued_ml)}</td>
+              <td>{gap === null ? "" : `${gap > 0 ? "+" : ""}${litres(gap)}`}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }

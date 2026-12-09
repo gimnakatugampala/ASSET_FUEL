@@ -3,7 +3,12 @@ package lk.assetengineering.fuel_comsumption_tracker.data
 data class StoreInfo(
     val id: String, val code: String, val name: String, val locationCode: String,
     val locationName: String, val fuel: String, val capacityMl: Long?, val stockMl: Long,
+    /** The pump on this tank has a litre meter the storekeeper reads at the start and end of the day. */
+    val hasMeter: Boolean = false,
 )
+
+/** A pump meter reading of one tank. */
+data class MeterInfo(val id: String, val storeId: String, val readingMl: Long, val occurredAt: Long, val note: String, val pending: Int)
 
 data class Asset(
     val id: String, val code: String, val kind: String, val plate: String, val plateDigits: String,

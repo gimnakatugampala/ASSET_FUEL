@@ -12,7 +12,7 @@ import org.json.JSONObject
  * machines, sites, stations and storekeepers, this store's slips, and an outbox of
  * entries not yet on the server. Nothing saved here is ever edited by the storekeeper.
  */
-class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 3) {
+class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-tablet.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -38,11 +38,20 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         db.execSQL("""CREATE TABLE correction(id TEXT PRIMARY KEY, movement_id TEXT NOT NULL, proposed_ml INTEGER NOT NULL,
             reason TEXT NOT NULL, status TEXT NOT NULL, decision_note TEXT NOT NULL, pending INTEGER NOT NULL)""")
         db.execSQL("CREATE TABLE outbox(id TEXT PRIMARY KEY, type TEXT NOT NULL, json TEXT NOT NULL, created_at INTEGER NOT NULL)")
+        addMeterTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addSignoffColumns(db)
         if (oldVersion < 3) addReceiptColumns(db)
+        if (oldVersion < 4) addMeterTable(db)
+    }
+
+    /** Version 4: pump meter readings of each tank. */
+    private fun addMeterTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE meter(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, reading_ml INTEGER NOT NULL,
+            occurred_at INTEGER NOT NULL, note TEXT NOT NULL, pending INTEGER NOT NULL)""")
+        db.execSQL("CREATE INDEX meter_store ON meter(store_id, occurred_at)")
     }
 
     /** Version 3: station receipt details, what the camera read, purchases in transit. */
@@ -92,7 +101,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
     /** Wipes everything, for a tablet that is set up again for another store. */
     fun reset() {
         val db = writableDatabase
-        for (table in listOf("kv", "asset", "site", "station", "keeper", "movement", "stock_count", "correction", "outbox")) {
+        for (table in listOf("kv", "asset", "site", "station", "keeper", "movement", "stock_count", "correction", "outbox", "meter")) {
             db.delete(table, null, null)
         }
     }
@@ -154,6 +163,15 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                         put("id", c.getString("id")); put("slip_no", c.getString("slip_no")); put("expected_ml", c.getLong("expected_ml"))
                         put("counted_ml", c.getLong("counted_ml")); put("status", c.optString("status")); put("occurred_at", c.getLong("occurred_at"))
                         put("pending", 0)
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            data.optJSONArray("meters")?.let { list ->
+                for (i in 0 until list.length()) {
+                    val r = list.getJSONObject(i)
+                    db.insertWithOnConflict("meter", null, ContentValues().apply {
+                        put("id", r.getString("id")); put("store_id", r.getString("store_id")); put("reading_ml", r.getLong("reading_ml"))
+                        put("occurred_at", r.getLong("occurred_at")); put("note", r.optString("note")); put("pending", 0)
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
             }
@@ -291,9 +309,37 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
             "GROUP BY requested_by_name ORDER BY max(occurred_at) DESC LIMIT $limit", args) { it.getString(0) }
     }
 
-    /** Store litres not yet counted by the server: entries still waiting to upload. */
-    fun pendingStoreDeltaMl(): Long = readableDatabase.rawQuery("SELECT coalesce(sum(store_delta_ml),0) FROM movement WHERE pending=1", null)
+    /** Litres of one tank not yet counted by the server: entries still waiting to upload.
+     *  Entries saved before tanks existed have no tank and belong to the tablet's own tank. */
+    fun pendingStoreDeltaMl(storeId: String, homeId: String): Long = readableDatabase.rawQuery(
+        "SELECT coalesce(sum(store_delta_ml),0) FROM movement WHERE pending=1 AND coalesce(store_id, ?)=?", arrayOf(homeId, storeId))
         .use { if (it.moveToFirst()) it.getLong(0) else 0L }
+
+    /** Litres on issue slips from one tank after a time (refused slips left out). */
+    fun issuedSinceMl(storeId: String, homeId: String, since: Long): Long = readableDatabase.rawQuery(
+        "SELECT coalesce(sum(litres_ml),0) FROM movement WHERE kind='issue' AND pending<>2 AND coalesce(store_id, ?)=? AND occurred_at>?",
+        arrayOf(homeId, storeId, since.toString())).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+
+    fun meters(storeId: String, limit: Int = 20): List<MeterInfo> =
+        query("SELECT * FROM meter WHERE store_id=? AND pending<>2 ORDER BY occurred_at DESC LIMIT $limit", arrayOf(storeId)) {
+            MeterInfo(it.str("id")!!, it.str("store_id")!!, it.long("reading_ml") ?: 0, it.long("occurred_at") ?: 0,
+                it.str("note") ?: "", (it.long("pending") ?: 0).toInt())
+        }
+
+    fun saveMeter(r: MeterInfo, upload: JSONObject) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("meter", null, ContentValues().apply {
+                put("id", r.id); put("store_id", r.storeId); put("reading_ml", r.readingMl); put("occurred_at", r.occurredAt)
+                put("note", r.note); put("pending", 1)
+            })
+            outbox(db, r.id, "meter", upload)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     fun corrections(movementId: String): List<CorrectionInfo> =
         query("SELECT * FROM correction WHERE movement_id=? ORDER BY rowid DESC", arrayOf(movementId)) {
@@ -390,6 +436,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                 db.execSQL("UPDATE movement SET pending=0, upload_error=NULL WHERE id=? AND pending=1", arrayOf(id))
                 db.execSQL("UPDATE stock_count SET pending=0 WHERE id=?", arrayOf(id))
                 db.execSQL("UPDATE correction SET pending=0 WHERE id=?", arrayOf(id))
+                db.execSQL("UPDATE meter SET pending=0 WHERE id=?", arrayOf(id))
             }
             db.setTransactionSuccessful()
         } finally {
@@ -404,6 +451,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         db.execSQL("UPDATE movement SET pending=2, upload_error=? WHERE id=?", arrayOf(reason, id))
         db.execSQL("UPDATE stock_count SET pending=2, status='refused' WHERE id=?", arrayOf(id))
         db.execSQL("UPDATE correction SET pending=2, status='refused', decision_note=? WHERE id=?", arrayOf(reason, id))
+        db.execSQL("UPDATE meter SET pending=2 WHERE id=?", arrayOf(id))
     }
 
     fun photosToUpload(): List<Movement> = query("SELECT * FROM movement WHERE photo_pending=1 AND pending=0", map = ::toMovement)

@@ -38,6 +38,13 @@ class Tablet private constructor(context: Context) {
         private set
     var store by mutableStateOf(loadStore())
         private set
+    /** Every tank at this location; the tablet's own tank first. One tablet issues from all of them. */
+    var tanks by mutableStateOf(loadTanks())
+        private set
+    private var tankId by mutableStateOf(db.get("tank_id"))
+    /** The tank fuel is given from, added to and counted in right now. */
+    val tank: StoreInfo? get() = tanks.firstOrNull { it.id == tankId } ?: tanks.firstOrNull() ?: store
+    val manyTanks: Boolean get() = tanks.size > 1
     var keeper by mutableStateOf<Keeper?>(null)
         private set
     var sync by mutableStateOf(SyncState())
@@ -56,11 +63,32 @@ class Tablet private constructor(context: Context) {
     private fun storeFrom(s: JSONObject) = StoreInfo(
         s.getString("id"), s.getString("code"), s.optString("name"), s.optString("location_code"),
         s.optString("location_name"), s.optString("fuel", "Diesel"),
-        if (s.isNull("capacity_ml")) null else s.getLong("capacity_ml"), s.optLong("stock_ml"),
+        if (s.isNull("capacity_ml")) null else s.getLong("capacity_ml"), s.optLong("stock_ml"), s.optBoolean("has_meter"),
     )
 
-    /** Recorded stock: the server's figure plus entries still waiting on this tablet. */
-    fun stockMl(): Long = (store?.stockMl ?: 0) + db.pendingStoreDeltaMl()
+    private fun loadTanks(): List<StoreInfo> {
+        val list = db.get("tanks")?.let { JSONArray(it) }?.let { a -> (0 until a.length()).map { storeFrom(a.getJSONObject(it)) } }
+        return if (list.isNullOrEmpty()) listOfNotNull(loadStore()) else list
+    }
+
+    fun chooseTank(id: String) {
+        db.set("tank_id", id)
+        tankId = id
+        changed()
+    }
+
+    /** A tank QR label reads "TANK:<code>". */
+    fun tankFromQr(code: String): StoreInfo? =
+        if (code.startsWith("TANK:")) tanks.firstOrNull { it.code.equals(code.removePrefix("TANK:").trim(), true) } else null
+
+    /** The tank a slip belongs to, for printing. Older slips with no tank are the tablet's own tank. */
+    fun tankOf(m: Movement): StoreInfo? = if (m.kind == "purchase") store else tanks.firstOrNull { it.id == m.storeId } ?: store
+
+    /** Recorded stock of a tank: the server's figure plus entries still waiting on this tablet. */
+    fun stockMl(t: StoreInfo? = tank): Long {
+        if (t == null) return 0
+        return t.stockMl + db.pendingStoreDeltaMl(t.id, store?.id ?: t.id)
+    }
 
     /** Tablet time corrected by the server clock, so a wrong tablet clock does not spoil slips. */
     fun now(): Long = System.currentTimeMillis() + db.getLong("clock_offset")
@@ -83,7 +111,7 @@ class Tablet private constructor(context: Context) {
         db.set("device_id", reply.getString("device_id"))
         db.set("letter", reply.getString("letter"))
         db.set("store", reply.getJSONObject("store").toString())
-        withContext(Dispatchers.Main) { justEnrolled = true; store = loadStore(); keeper = null; changed() }
+        withContext(Dispatchers.Main) { justEnrolled = true; store = loadStore(); tanks = loadTanks(); tankId = null; keeper = null; changed() }
         try { syncNow() } catch (error: Exception) { /* the first sync is retried by the timer */ }
         store!!
     }
@@ -96,28 +124,40 @@ class Tablet private constructor(context: Context) {
 
     // ---------------------------------------------------------------- saving entries
 
-    private fun nextSlip(kind: String): String = Fuel.slipNo(kind, store!!.code, letter, db.nextNumber(kind))
+    /** Slip numbers run on per tank, so each tank's slips have no gaps. The tablet's own tank keeps its old series. */
+    private fun nextSlip(kind: String, t: StoreInfo? = tank): String {
+        val own = t == null || t.id == store?.id
+        val code = (t ?: store!!).code
+        return Fuel.slipNo(kind, code, letter, db.nextNumber(if (own) kind else "$kind:$code"))
+    }
+
+    private fun currentTank(): StoreInfo = tank ?: store!!
 
     private fun base(kind: String, id: String, slip: String, litresMl: Long, time: Long): JSONObject = JSONObject()
         .put("id", id).put("kind", kind).put("slip_no", slip).put("occurred_at", time).put("litres_ml", litresMl)
         .put("recorded_by", keeper?.id)
 
     fun giveToAsset(asset: Asset, litresMl: Long, reading: String, scanMethod: String, signoff: Signoff): Movement {
-        val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue")
+        val t = currentTank()
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue", t)
         val draft = Movement(id, "issue", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, null, null,
             litresMl, -litresMl, null, null, "", reading.trim(), "", scanMethod, false, keeper?.id, keeper?.name, time,
-            "pending", false, 1, null, null, false)
+            "pending", false, 1, null, null, false, storeId = t.id)
         val m = saveSigned(draft, signoff, base("issue", id, slip, litresMl, time).put("dest_type", "asset").put("asset_id", asset.id)
+            .put("store_id", t.id)
             .put("reading", reading.trim()).put("scan_method", scanMethod))
         changed()
         return m
     }
 
     fun giveToSite(site: Site, litresMl: Long, note: String, signoff: Signoff): Movement {
-        val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue")
+        val t = currentTank()
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue", t)
         val draft = Movement(id, "issue", slip, "site", null, null, null, null, site.code, null, null, litresMl, -litresMl,
-            null, null, "", "", note.trim(), "list", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, null, false)
+            null, null, "", "", note.trim(), "list", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, null, false,
+            storeId = t.id)
         val m = saveSigned(draft, signoff, base("issue", id, slip, litresMl, time).put("dest_type", "site").put("dest_location_code", site.code)
+            .put("store_id", t.id)
             .put("note", note.trim()).put("scan_method", "list"))
         changed()
         return m
@@ -125,10 +165,13 @@ class Tablet private constructor(context: Context) {
 
     fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?, signoff: Signoff,
                 evidence: Evidence = Evidence.NONE, purchase: Movement? = null): Movement {
-        val id = Fuel.newId(); val time = now(); val slip = nextSlip("receipt")
+        // A purchase is received into the tank it was bought for.
+        val t = purchase?.storeId?.let { p -> tanks.firstOrNull { it.id == p } } ?: currentTank()
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("receipt", t)
         val draft = Movement(id, "receipt", slip, null, null, null, null, null, null, null, null, litresMl, litresMl, expectedMl,
-            null, reference.trim(), "", "", "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false)
-        val m = saveSigned(draft.copy(purchaseId = purchase?.id), signoff, base("receipt", id, slip, litresMl, time)
+            null, reference.trim(), "", "", "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false,
+            storeId = t.id)
+        val m = saveSigned(draft.copy(purchaseId = purchase?.id), signoff, base("receipt", id, slip, litresMl, time).put("store_id", t.id)
             .put("reference", reference.trim()).put("expected_ml", expectedMl ?: JSONObject.NULL)
             .put("purchase_id", purchase?.id ?: JSONObject.NULL), evidence)
         changed()
@@ -212,13 +255,44 @@ class Tablet private constructor(context: Context) {
     }
 
     fun count(countedMl: Long, note: String): CountInfo {
-        val id = Fuel.newId(); val time = now(); val slip = nextSlip("count")
-        val expected = stockMl()
+        val t = currentTank()
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("count", t)
+        val expected = stockMl(t)
         val c = CountInfo(id, slip, expected, countedMl, "open", time, true)
         db.saveCount(c, JSONObject().put("id", id).put("slip_no", slip).put("occurred_at", time).put("expected_ml", expected)
-            .put("counted_ml", countedMl).put("note", note.trim()).put("recorded_by", keeper?.id))
+            .put("counted_ml", countedMl).put("note", note.trim()).put("recorded_by", keeper?.id).put("store_id", t.id))
         changed()
         return c
+    }
+
+    // ---------------------------------------------------------------- pump meters
+
+    fun meterTanks(): List<StoreInfo> = tanks.filter { it.hasMeter }
+
+    fun lastMeter(t: StoreInfo): MeterInfo? = db.meters(t.id, 1).firstOrNull()
+
+    /** Litres on issue slips from a tank since a time, including slips still waiting on this tablet. */
+    fun issuedSinceMl(t: StoreInfo, since: Long): Long = db.issuedSinceMl(t.id, store?.id ?: t.id, since)
+
+    /** Start of day reading missing, or (after 4 pm) the end of day reading. */
+    fun meterDue(t: StoreInfo): String? {
+        if (!t.hasMeter) return null
+        val now = now()
+        val today = db.meters(t.id, 10).filter { Fuel.sameDay(it.occurredAt, now) }
+        return when {
+            today.isEmpty() -> "Start of day"
+            today.size == 1 && Fuel.hourOf(now) >= 16 -> "End of day"
+            else -> null
+        }
+    }
+
+    fun readMeter(t: StoreInfo, readingMl: Long, note: String): MeterInfo {
+        val id = Fuel.newId(); val time = now()
+        val r = MeterInfo(id, t.id, readingMl, time, note.trim(), 1)
+        db.saveMeter(r, JSONObject().put("id", id).put("store_id", t.id).put("reading_ml", readingMl).put("occurred_at", time)
+            .put("note", note.trim()).put("recorded_by", keeper?.id))
+        changed()
+        return r
     }
 
     fun askToFix(m: Movement, proposedMl: Long, reason: String) {
@@ -250,6 +324,7 @@ class Tablet private constructor(context: Context) {
             }
             withContext(Dispatchers.Main) {
                 store = loadStore()
+                tanks = loadTanks()
                 sync = SyncState(
                     lastOkAt = if (error.isEmpty()) System.currentTimeMillis() else sync.lastOkAt,
                     lastError = error, waiting = db.outboxCount(), refused = db.refusedCount(), running = false,
@@ -267,10 +342,11 @@ class Tablet private constructor(context: Context) {
         do {
             val items = db.outboxItems(200)
             val body = JSONObject().put("cursor", db.getLong("cursor"))
-            val groups = mapOf("movement" to "movements", "count" to "counts", "correction" to "corrections", "reprint" to "reprints")
+            val groups = mapOf("movement" to "movements", "count" to "counts", "correction" to "corrections", "reprint" to "reprints",
+                "meter" to "meters")
             for ((type, key) in groups) {
                 val list = JSONArray()
-                items.filter { it.first == type }.take(if (type == "count" || type == "correction") 50 else 200).forEach { list.put(it.second) }
+                items.filter { it.first == type }.take(if (type == "movement" || type == "reprint") 200 else 50).forEach { list.put(it.second) }
                 body.put(key, list)
             }
             val sentAt = System.currentTimeMillis()
@@ -288,6 +364,7 @@ class Tablet private constructor(context: Context) {
             db.applyServer(reply)
             db.set("store", reply.getJSONObject("store").toString())
             reply.optJSONArray("stores")?.let { db.set("stores", it.toString()) }
+            reply.optJSONArray("tanks")?.let { db.set("tanks", it.toString()) }
             reply.optJSONObject("settings")?.let { s -> s.keys().forEach { key -> db.set(key, s.optString(key)) } }
             db.set("cursor", reply.optLong("cursor").toString())
             rounds++
@@ -336,6 +413,8 @@ class Tablet private constructor(context: Context) {
     fun forgetTablet() {
         db.reset()
         store = null
+        tanks = emptyList()
+        tankId = null
         keeper = null
         sync = SyncState()
         changed()

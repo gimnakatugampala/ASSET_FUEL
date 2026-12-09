@@ -40,6 +40,7 @@ sealed interface Route {
     data object OutsideChoice : Route
     data object Purchase : Route
     data object Count : Route
+    data class Meter(val storeId: String) : Route
     data object Slips : Route
     data class Slip(val movementId: String) : Route
     data class Fix(val movementId: String) : Route

@@ -85,7 +85,7 @@ fun PhotoBox(file: File?, label: String, onTake: () -> Unit) {
 // ---------------------------------------------------------------- Check stock
 
 @Composable
-fun CountScreen(tablet: Tablet, nav: Nav, sync: () -> Unit) {
+fun CountScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var sent by remember { mutableStateOf(false) }
@@ -93,8 +93,9 @@ fun CountScreen(tablet: Tablet, nav: Nav, sync: () -> Unit) {
     val counted = Fuel.parseMl(text)
     val diff = counted?.let { it - recorded }
 
-    Screen("Check stock", onBack = { nav.back() }, onHome = { nav.home() }, context = "Store ${tablet.store?.code ?: ""}") {
+    Screen("Check stock", onBack = { nav.back() }, onHome = { nav.home() }, context = "Tank ${tablet.tank?.code ?: ""}") {
         TwoColumns(leftWeight = 1.2f, rightWeight = 1f, left = {
+            if (!sent) TankPicker(tablet, actions, "Which tank are you measuring?")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Stat("Recorded", Fuel.litresWithUnit(recorded), Modifier.weight(1f))
                 Stat("Measured", if (counted == null) "–" else Fuel.litresWithUnit(counted), Modifier.weight(1f))
@@ -173,7 +174,7 @@ fun SlipScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) {
     val v = tablet.version
     val m = remember(v, movementId) { tablet.db.movement(movementId) } ?: return
     val fixes = remember(v, movementId) { tablet.db.corrections(movementId) }
-    val store = tablet.store ?: return
+    val store = tablet.tankOf(m) ?: return
     var printing by remember { mutableStateOf(false) }
     var printError by remember { mutableStateOf<String?>(null) }
     val asset = m.assetId?.let { remember(it) { tablet.db.assetById(it) } }

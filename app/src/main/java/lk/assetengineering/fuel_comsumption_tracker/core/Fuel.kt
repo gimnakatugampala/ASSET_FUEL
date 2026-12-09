@@ -35,14 +35,14 @@ object Fuel {
     }
 
     /** One keypad press. "<" deletes. At most 5 whole digits and 1 decimal place. */
-    fun keypad(current: String, key: String): String {
+    fun keypad(current: String, key: String, maxWhole: Int = 5): String {
         if (key == "<") return current.dropLast(1)
         if (key == ".") return if (current.contains(".")) current else (current.ifEmpty { "0" } + ".")
         if (key.length != 1 || !key[0].isDigit()) return current
         val dot = current.indexOf('.')
         if (dot >= 0 && current.length - dot > 1) return current
         if (dot < 0 && current.replace("0", "").isEmpty() && current.isNotEmpty()) return key
-        if (dot < 0 && current.length >= 5) return current
+        if (dot < 0 && current.length >= maxWhole) return current
         return current + key
     }
 
@@ -121,4 +121,10 @@ object Fuel {
     }
 
     fun newId(): String = java.util.UUID.randomUUID().toString().replace("-", "")
+
+    /** Same calendar day in Sri Lanka time. */
+    fun sameDay(a: Long, b: Long): Boolean = format("yyyyMMdd", a) == format("yyyyMMdd", b)
+
+    /** Hour of the day (0 to 23) in Sri Lanka time. */
+    fun hourOf(ms: Long): Int = format("H", ms).toInt()
 }
