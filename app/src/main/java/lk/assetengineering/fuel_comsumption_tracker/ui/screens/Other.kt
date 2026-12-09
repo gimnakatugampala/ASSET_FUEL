@@ -133,6 +133,7 @@ private fun movementIcon(m: Movement) = when {
     m.kind == "receipt" -> "add"
     m.kind == "outside" -> "station"
     m.kind == "purchase" -> "truck"
+    m.kind == "transfer" -> "truck"
     m.destType == "site" -> "site"
     m.assetKind == "machine" -> "machine"
     m.kind == "issue" -> "truck"
@@ -159,6 +160,7 @@ fun SlipsScreen(tablet: Tablet, nav: Nav) {
                     "receipt" -> "${Fuel.litresWithUnit(m.litresMl)} received"
                     "outside" -> "${Fuel.litresWithUnit(m.litresMl)} · ${m.target} · ${m.stationName ?: ""}"
                     "purchase" -> "${Fuel.litresWithUnit(m.litresMl)} bought at ${m.stationName ?: ""} for ${tablet.storeCode(m.storeId)}"
+                    "transfer" -> "${Fuel.litresWithUnit(m.litresMl)} sent from ${tablet.storeCode(m.storeId)} to ${tablet.storeCode(m.destStoreId)}"
                     "opening" -> "Opening stock ${Fuel.litresWithUnit(m.litresMl)}"
                     else -> "Adjustment ${Fuel.litresWithUnit(m.storeDeltaMl)} · ${m.note}"
                 }
@@ -183,7 +185,7 @@ fun SlipScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) {
         TwoColumns(left = {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SlipPreview(m.title, SlipPrinter.lines(m, store), Fuel.litresWithUnit(m.litresMl), Modifier.fillMaxWidth())
-                if (m.kind in listOf("issue", "receipt", "outside", "purchase")) SignedBy(tablet, m)
+                if (m.kind in listOf("issue", "receipt", "outside", "purchase", "transfer")) SignedBy(tablet, m)
                 if (m.noPhotoReason.isNotBlank()) Banner("Typed in, no photo: ${m.noPhotoReason}", Tone.Warn)
             }
         }, right = {
@@ -200,7 +202,7 @@ fun SlipScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) {
                 printing = true
                 actions.print(m.id, true) { error -> printing = false; printError = error }
             }
-            if (m.kind in listOf("issue", "receipt", "outside", "purchase") && m.pending != 2 && fixes.none { it.status == "open" }) {
+            if (m.kind in listOf("issue", "receipt", "outside", "purchase", "transfer") && m.pending != 2 && fixes.none { it.status == "open" }) {
                 Card(Modifier.fillMaxWidth(), color = AF.Warn) {
                     Text("Need to fix a saved entry?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AF.WarnInk)
                     Text("Saved slips cannot be changed. Ask for a correction with a reason; an admin approves it.", fontSize = 15.sp, color = AF.WarnInk)

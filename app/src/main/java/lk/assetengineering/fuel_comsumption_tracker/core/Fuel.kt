@@ -59,6 +59,7 @@ object Fuel {
             "receipt" -> "GRN"
             "outside" -> "OUT"
             "purchase" -> "TR"
+            "transfer" -> "TRF"
             "count" -> "CNT"
             else -> "ADJ"
         }

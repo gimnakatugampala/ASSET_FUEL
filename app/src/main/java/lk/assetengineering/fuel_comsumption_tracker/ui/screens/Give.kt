@@ -75,6 +75,7 @@ private fun scanned(tablet: Tablet, nav: Nav, job: Job, contents: String?): Stri
         tablet.chooseTank(t.id)
         return "Tank ${t.code} chosen. Now scan the vehicle or machine."
     }
+    if (code.startsWith("AF-B-")) return "That is a barrel label ($code). To give fuel into barrels, choose the site from the list."
     val asset = tablet.db.assetByCode(code)
         ?: return "This QR label ($code) is not in the register. Choose from the list, and tell your supervisor."
     if (!asset.active) return "${asset.plate} is switched off and cannot receive fuel. Ask your supervisor."
@@ -252,16 +253,18 @@ fun SavedScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) 
         "issue" -> "${Fuel.litresWithUnit(m.litresMl)} given to ${m.target}"
         "receipt" -> "${Fuel.litresWithUnit(m.litresMl)} added to the store"
         "purchase" -> "${Fuel.litresWithUnit(m.litresMl)} in transit to ${tablet.storeCode(m.storeId).ifEmpty { "the store" }}"
+        "transfer" -> "${Fuel.litresWithUnit(m.litresMl)} sent to ${tablet.storeCode(m.destStoreId).ifEmpty { "the store" }}"
         else -> "${Fuel.litresWithUnit(m.litresMl)} for ${m.target} at ${m.stationName ?: "the station"}"
     }
     Screen("Saved", onHome = { nav.home() }) {
         TwoColumns(left = {
             Spacer(Modifier.weight(1f))
-            Heading(when (m.kind) { "receipt" -> "Fuel received"; "outside" -> "Outside fuel saved"; "purchase" -> "Purchase saved"; else -> "Fuel issued" })
+            Heading(when (m.kind) { "receipt" -> "Fuel received"; "outside" -> "Outside fuel saved"; "purchase" -> "Purchase saved"; "transfer" -> "Fuel sent"; else -> "Fuel issued" })
             Banner(what, Tone.Ok)
             Hint("Slip ${m.slipNo}")
             if (m.kind == "outside") Hint("Added to the ${if (m.assetKind == "machine") "machine" else "vehicle"} history. Store stock is unchanged.")
             else if (m.kind == "purchase") Hint("Company stock purchase. Stock goes up when the store receives it with Add fuel.")
+            else if (m.kind == "transfer") Hint("It is on the way. The other store adds it with Add fuel when it arrives; any loss goes to the admin.")
             else Card(Modifier.fillMaxWidth()) {
                 Text("Stock now${if (tablet.manyTanks) " in ${store.code}" else ""} ${Fuel.litresWithUnit(tablet.stockMl(store))}",
                     fontSize = 22.sp, fontWeight = FontWeight.Medium)

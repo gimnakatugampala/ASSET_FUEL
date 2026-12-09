@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 
+import pytest
 from conftest import at, issue, login, sync, uid
 
 from assetfuel import bc
@@ -575,3 +576,69 @@ def test_store_and_location_cannot_close_while_in_use(client, setup, admin):
     # An empty store with nobody on it closes.
     empty = client.post("/api/v1/admin/stores", headers=admin, json={"code": "VIC-FUEL9", "name": "Spare", "location_code": "KDW-FUEL1"}).json()
     assert client.patch(f"/api/v1/admin/stores/{empty['id']}", headers=admin, json={"active": False}).status_code == 200
+
+
+# ---------------------------------------------------------------- transfers between stores
+
+def test_transfer_on_the_way_then_received_with_loss(client, setup, admin):
+    from datetime import datetime, timedelta, timezone
+    from assetfuel import alerts as rules
+    ok = lambda r: (r.status_code == 200 or pytest.fail(r.text)) and r.json()
+    site = ok(client.post("/api/v1/admin/stores", headers=admin, json={"code": "VIC-FUEL1", "name": "Victoria site tank",
+                                                                       "location_code": "VIC01"}))
+    code = ok(client.post(f"/api/v1/admin/stores/{site['id']}/enroll-code", headers=admin))["code"]
+    tab2 = {"Authorization": f"Bearer {ok(client.post('/api/v1/tablet/enroll', json={'code': code, 'device_name': 'Site tab'}))['token']}"}
+    send = {"id": uid(), "kind": "transfer", "slip_no": "TRF-KDW-A00001", "occurred_at": at(30), "litres_ml": 500_000,
+            "dest_store_id": site["id"], "recorded_by": setup["keeper"]["id"]}
+    out = sync(client, setup, movements=[send])
+    assert out["accepted"] == [send["id"]] and out["store"]["stock_ml"] == 500_000  # left the main store at once
+    seen = client.post("/api/v1/tablet/sync", headers=tab2, json={"cursor": 0}).json()
+    assert [m["slip_no"] for m in seen["movements"] if m["kind"] == "transfer"] == ["TRF-KDW-A00001"]
+    assert seen["store"]["stock_ml"] == 0  # not in the site's stock until received
+    with session() as db:
+        rules.run_periodic(db, datetime.now(timezone.utc))
+        db.commit()
+    assert _alerts(client, admin, "transit_overdue")
+    blockers = client.get(f"/api/v1/admin/stores/{site['id']}/close-check", headers=admin).json()["blockers"]
+    assert any("on the way" in b for b in blockers)
+    got = {"id": uid(), "kind": "receipt", "slip_no": "GRN-VIC-A00001", "occurred_at": at(1), "litres_ml": 470_000,
+           "purchase_id": send["id"], "reference": "TRF-KDW-A00001"}
+    r = client.post("/api/v1/tablet/sync", headers=tab2, json={"cursor": 0, "movements": [got]}).json()
+    assert r["accepted"] == [got["id"]] and r["store"]["stock_ml"] == 470_000
+    loss = _alerts(client, admin, "transit_loss")
+    assert len(loss) == 1 and "30 L" in loss[0]["title"] and "Sent 500" in loss[0]["detail"]
+    detail = client.get(f"/api/v1/admin/movements/{send['id']}", headers=admin).json()
+    assert detail["delivery"]["slip_no"] == "GRN-VIC-A00001" and detail["movement"]["dest_store_code"] == "VIC-FUEL1"
+    # The main store cannot receive its own transfer, and it cannot be received twice.
+    again = dict(got, id=uid(), slip_no="GRN-VIC-A00002")
+    assert "already received" in client.post("/api/v1/tablet/sync", headers=tab2, json={"cursor": 0, "movements": [again]}).json()["rejected"][0]["reason"]
+
+
+# ---------------------------------------------------------------- barrel register
+
+def test_barrel_register_status_and_loss_approval(client, setup, admin):
+    store_id = setup["store"]["id"]
+    made = client.post("/api/v1/admin/barrels", headers=admin, json={"store_id": store_id, "count": 2}).json()
+    assert [b["code"] for b in made] == ["AF-B-000001", "AF-B-000002"] and made[0]["status"] == "at_station"
+    pdf = client.post("/api/v1/admin/barrels/labels.pdf", headers=admin, json={"barrel_ids": [b["id"] for b in made]})
+    assert pdf.content.startswith(b"%PDF")
+    first = sync(client, setup)
+    assert {b["code"] for b in first["barrels"]} == {"AF-B-000001", "AF-B-000002"}
+    assert first["store"]["barrel_mode"] == "tracked"
+    b1, b2 = made
+    ev = lambda barrel, status, **kw: {"id": uid(), "barrel_id": barrel["id"], "status": status, "occurred_at": at(1),
+                                       "recorded_by": setup["keeper"]["id"], **kw}
+    out = sync(client, setup, barrel_events=[ev(b1, "at_site", site_code="VIC01"), ev(b2, "lost")])
+    assert len(out["accepted"]) == 1 and "reason" in out["rejected"][0]["reason"]
+    lost = ev(b2, "lost", note="Not found after unloading at Victoria")
+    sync(client, setup, barrel_events=[lost])
+    detail = client.get(f"/api/v1/admin/barrels/{b2['id']}", headers=admin).json()
+    assert detail["barrel"]["status"] == "at_station" and detail["events"][0]["state"] == "pending"
+    assert len(_alerts(client, admin, "barrel_lost")) == 1
+    before = stock(client, admin)
+    r = client.post(f"/api/v1/admin/barrel-events/{lost['id']}/approve", headers=admin, json={"note": "Written off"})
+    assert r.json()["status"] == "lost" and stock(client, admin) == before  # packaging only, fuel unchanged
+    assert _alerts(client, admin, "barrel_lost") == []
+    listed = {b["code"]: b for b in client.get(f"/api/v1/admin/barrels?store_id={store_id}", headers=admin).json()}
+    assert listed["AF-B-000001"]["status"] == "at_site" and listed["AF-B-000001"]["site_code"] == "VIC01"
+    assert "already lost" in sync(client, setup, barrel_events=[ev(b2, "empty")])["rejected"][0]["reason"]

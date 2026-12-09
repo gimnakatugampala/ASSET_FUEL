@@ -79,12 +79,14 @@ fun HomeScreen(tablet: Tablet, nav: Nav, actions: Actions) {
             val transit = remember(tablet.version) { tablet.tanks.flatMap { tablet.db.inTransit(it.id) } }
             if (transit.isNotEmpty()) Card(Modifier.fillMaxWidth(), color = AF.Mint, onClick = { nav.go(Route.Receive) }) {
                 Text("In transit · ${Fuel.litresWithUnit(transit.sumOf { it.litresMl })}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
-                Text("${transit.size} purchase${if (transit.size == 1) "" else "s"} not in stock yet. Tap when it arrives.", fontSize = 15.sp, color = AF.Ink)
+                Text("${transit.size} deliver${if (transit.size == 1) "y" else "ies"} not in stock yet. Tap when it arrives.", fontSize = 15.sp, color = AF.Ink)
             }
             if (sync.refused > 0) Banner("${sync.refused} slip(s) were not accepted by the office. Open Past slips and tell your supervisor.", Tone.Bad)
             else if (sync.lastError.isNotEmpty() && sync.waiting > 0) Banner("Offline. Keep working: slips upload when the internet is back.", Tone.Warn)
             ListRow("station", "Outside station fuel", "For a vehicle, or fuel bought into barrels", onClick = { nav.go(Route.OutsideChoice) })
             ListRow("stock", "Check stock", "Measure the tank or barrels", onClick = { nav.go(Route.Count) })
+            ListRow("truck", "Send fuel to another store", "A bowser or barrels taken to a site store", onClick = { nav.go(Route.Transfer) })
+            if (tablet.tracksBarrels) ListRow("qr", "Barrels", "Scan a barrel label to update where it is", onClick = { nav.go(Route.Barrels) })
             tablet.meterTanks().let { meters ->
                 if (meters.isNotEmpty()) ListRow("stock", "Pump meter reading", meters.joinToString(" · ") { it.code },
                     onClick = { nav.go(Route.Meter((meters.firstOrNull { it.id == tank.id } ?: meters.first()).id)) })

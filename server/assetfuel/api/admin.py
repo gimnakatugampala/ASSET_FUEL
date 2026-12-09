@@ -20,8 +20,8 @@ from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
 from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
-                      next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
-from ..models import (Alert, Asset, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
+                      next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, store_stock_ml, touch)
+from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, AuditLog, BcEntry, CorrectionRequest, Device, EnrollCode, JobState, Location,
                       MeterReading, Movement, Photo, Setting, Signature, Station, StockCount, Store, User)
 from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
@@ -136,7 +136,7 @@ def movement_detail(movement_id: str, user: User = Depends(current_user), db: Se
         # A purchase and the delivery that received it point at each other.
         "purchase": serialize.movement(db.get(Movement, m.purchase_id), names) if m.purchase_id else None,
         "delivery": next((serialize.movement(r, names) for r in db.scalars(
-            select(Movement).where(Movement.purchase_id == m.id))), None) if m.kind == "purchase" else None,
+            select(Movement).where(Movement.purchase_id == m.id))), None) if m.kind in ("purchase", "transfer") else None,
         "bought_at_store": m.device.store.code if m.kind == "purchase" and m.device and m.device.store else None,
     }
 
@@ -476,6 +476,7 @@ class StoreIn(BaseModel):
     opening_litres: float = Field(default=0, ge=0, le=500000)
     opening_date: date | None = None  # stock as at the start of this day; default now
     has_meter: bool = False  # the tank's pump has a litre meter the storekeeper reads
+    barrel_mode: str = Field(default="litres", pattern="^(disposable|litres|tracked)$")
 
 
 class StorePatch(BaseModel):
@@ -484,6 +485,7 @@ class StorePatch(BaseModel):
     capacity_litres: float | None = Field(default=None, ge=0, le=500000)
     active: bool | None = None
     has_meter: bool | None = None
+    barrel_mode: str | None = Field(default=None, pattern="^(disposable|litres|tracked)$")
 
 
 @router.get("/stores")
@@ -512,7 +514,7 @@ def create_store(body: StoreIn, user: User = Depends(admin_user), db: Session = 
     _get(db, Location, body.location_code.upper(), "Location")
     s = Store(code=code, name=body.name.strip(), location_code=body.location_code.upper(),
               bc_location_code=(body.bc_location_code or code).upper(), fuel=body.fuel,
-              capacity_ml=_ml(body.capacity_litres), has_meter=body.has_meter)
+              capacity_ml=_ml(body.capacity_litres), has_meter=body.has_meter, barrel_mode=body.barrel_mode)
     db.add(s)
     touch(db, s)
     db.flush()
@@ -536,7 +538,7 @@ def update_store(store_id: str, body: StorePatch, user: User = Depends(admin_use
         blockers = health.store_blockers(db, s)
         if blockers:
             raise HTTPException(409, "This store cannot be closed yet. " + " ".join(blockers))
-    for name in ("name", "active", "has_meter"):
+    for name in ("name", "active", "has_meter", "barrel_mode"):
         if name in changes:
             setattr(s, name, changes[name])
     if "bc_location_code" in changes:
@@ -602,6 +604,133 @@ def store_meters(store_id: str, days: int = Query(default=30, ge=1, le=366), use
     out.reverse()
     return {"store": serialize.store(s, store_stock_ml(db, s.id)), "readings": out,
             "tolerance_ml": int(float(all_settings(db).get("meter_gap_litres", "5")) * 1000)}
+
+
+# ---------------------------------------------------------------- barrel register
+
+class BarrelsIn(BaseModel):
+    store_id: str
+    count: int = Field(default=1, ge=1, le=200)
+    note: str = Field(default="", max_length=120)
+
+
+@router.get("/barrels")
+def list_barrels(store_id: str | None = None, status: str | None = None, user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    query = select(Barrel).order_by(Barrel.code)
+    if store_id:
+        query = query.where(Barrel.store_id == store_id)
+    if status:
+        query = query.where(Barrel.status == status)
+    pending = {e.barrel_id for e in db.scalars(select(BarrelEvent).where(BarrelEvent.state == "pending"))}
+    return [{**serialize.barrel(b), "loss_pending": b.id in pending} for b in db.scalars(query)]
+
+
+@router.post("/barrels")
+def register_barrels(body: BarrelsIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """New reusable barrels for a store, each with its own code. Print their labels next."""
+    s = _get(db, Store, body.store_id, "Store")
+    out = []
+    for _ in range(body.count):
+        while True:
+            code = f"AF-B-{next_number(db, 'barrel'):06d}"
+            if not db.scalar(select(Barrel.id).where(Barrel.code == code)):
+                break
+        b = Barrel(code=code, store_id=s.id, note=body.note.strip())
+        db.add(b)
+        touch(db, b)
+        out.append(b)
+    if s.barrel_mode != "tracked":
+        s.barrel_mode = "tracked"
+        touch(db, s)
+    audit(db, user.id, "barrel.registered", s.code, f"{body.count} barrel(s)")
+    db.commit()
+    return [serialize.barrel(b) for b in out]
+
+
+@router.get("/barrels/{barrel_id}")
+def barrel_detail(barrel_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    b = _get(db, Barrel, barrel_id, "Barrel")
+    names = _names(db)
+    events = db.scalars(select(BarrelEvent).where(BarrelEvent.barrel_id == b.id).order_by(BarrelEvent.occurred_at.desc())).all()
+    return {"barrel": serialize.barrel(b), "events": [serialize.barrel_event(e, names) for e in events]}
+
+
+class BarrelPatch(BaseModel):
+    status: str
+    note: str = Field(min_length=2, max_length=250)
+    site_code: str | None = None
+
+
+@router.post("/barrels/{barrel_id}/status")
+def set_barrel_status(barrel_id: str, body: BarrelPatch, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """The admin sets a status directly, e.g. disposed, or found again after a loss."""
+    b = _get(db, Barrel, barrel_id, "Barrel")
+    if body.status not in BARREL_STATUSES:
+        raise HTTPException(400, "Unknown status")
+    site = _get(db, Location, body.site_code.upper(), "Site") if body.site_code else None
+    db.add(BarrelEvent(barrel_id=b.id, from_status=b.status, to_status=body.status, site_code=site.code if site else None,
+                       note=body.note.strip(), state="approved", recorded_by=user.id, decided_by=user.id,
+                       occurred_at=datetime.now(timezone.utc), decided_at=datetime.now(timezone.utc)))
+    b.status, b.site_code = body.status, site.code if site else b.site_code
+    touch(db, b)
+    audit(db, user.id, "barrel.status", b.code, f"{body.status}: {body.note}")
+    db.commit()
+    return serialize.barrel(b)
+
+
+class BarrelDecisionIn(BaseModel):
+    note: str = Field(min_length=2, max_length=250)
+
+
+def _barrel_loss(db: Session, event_id: str) -> BarrelEvent:
+    e = _get(db, BarrelEvent, event_id, "Loss report")
+    if e.state != "pending":
+        raise HTTPException(400, "This report was already decided")
+    return e
+
+
+@router.post("/barrel-events/{event_id}/approve")
+def approve_barrel_loss(event_id: str, body: BarrelDecisionIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Marks the barrel lost. Fuel stock is unchanged: a fuel loss is a stock count or correction."""
+    e = _barrel_loss(db, event_id)
+    now = datetime.now(timezone.utc)
+    e.state, e.decided_by, e.decided_at, e.decision_note = "approved", user.id, now, body.note.strip()
+    e.barrel.status = "lost"
+    touch(db, e.barrel)
+    alerts.resolve_where(db, user.id, f"Loss approved: {body.note}", rule="barrel_lost", barrel_id=e.barrel_id)
+    audit(db, user.id, "barrel.loss_approved", e.barrel.code, body.note)
+    db.commit()
+    return serialize.barrel(e.barrel)
+
+
+@router.post("/barrel-events/{event_id}/reject")
+def reject_barrel_loss(event_id: str, body: BarrelDecisionIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    e = _barrel_loss(db, event_id)
+    e.state, e.decided_by, e.decided_at, e.decision_note = "rejected", user.id, datetime.now(timezone.utc), body.note.strip()
+    alerts.resolve_where(db, user.id, f"Loss rejected: {body.note}", rule="barrel_lost", barrel_id=e.barrel_id)
+    audit(db, user.id, "barrel.loss_rejected", e.barrel.code, body.note)
+    db.commit()
+    return serialize.barrel(e.barrel)
+
+
+class BarrelLabelsIn(BaseModel):
+    barrel_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+@router.post("/barrels/labels.pdf")
+def barrel_labels(body: BarrelLabelsIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Barrel).where(Barrel.id.in_(body.barrel_ids)).order_by(Barrel.code)).all()
+    if not rows:
+        raise HTTPException(400, "Choose at least one barrel")
+    now = datetime.now(timezone.utc)
+    for b in rows:
+        b.label_printed_at = now
+    audit(db, user.id, "barrel.labels_printed", f"{len(rows)} labels")
+    pdf = labels.barrel_sheet(list(rows))
+    db.commit()
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="asset-fuel-barrel-labels-{excel.stamp()}.pdf"'})
 
 
 @router.post("/stores/{store_id}/enroll-code")

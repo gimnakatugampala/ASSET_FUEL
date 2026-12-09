@@ -20,7 +20,7 @@ Goal: the storekeeper (SK) records every litre when it moves, the tablet prints 
 | Vehicle or machine history | existing app |
 | Ask admin to fix an entry | I1, I2 |
 
-### Admin web app (phone and desktop, separate project in `admin-web/`)
+### Admin web app (phone and desktop, separate repository [ASSET_FUEL_WEB_ADMIN](https://github.com/gimnakatugampala/ASSET_FUEL_WEB_ADMIN))
 Sign-in with individual accounts (Admin, Office). Live dashboard, Alerts, asset history, movement detail with photo, stock count approval, correction approval, ERP status (Posted, Waiting, Missing in app), Setup (locations, stores, storekeepers and PINs, tablet enrolment codes, vehicles, machines, stations), Excel import, QR label PDF sheets, Excel export, alert thresholds.
 
 ### Server (`server/`)

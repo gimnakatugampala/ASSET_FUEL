@@ -35,7 +35,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
 }
 TEXT_SETTINGS = ("slip_company_name", "slip_company_address")
 
-SLIP_PREFIX = {"opening": "OPN", "receipt": "GRN", "issue": "GIN", "outside": "OUT", "purchase": "TR", "adjustment": "ADJ", "count": "CNT"}
+SLIP_PREFIX = {"opening": "OPN", "receipt": "GRN", "issue": "GIN", "outside": "OUT", "purchase": "TR", "transfer": "TRF", "adjustment": "ADJ", "count": "CNT"}
 
 
 def next_revision(db: Session) -> int:

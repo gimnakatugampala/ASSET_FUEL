@@ -90,7 +90,7 @@ def export_movements(rows: list[Movement]) -> bytes:
     for cell in sheet[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="0F6E56")
-    kinds = {"receipt": "Fuel received", "issue": "Fuel given", "outside": "Outside station", "purchase": "Bought for barrels", "adjustment": "Adjustment", "opening": "Opening stock"}
+    kinds = {"receipt": "Fuel received", "issue": "Fuel given", "outside": "Outside station", "purchase": "Bought for barrels", "transfer": "Sent to another store", "adjustment": "Adjustment", "opening": "Opening stock"}
     for m in rows:
         when = m.occurred_at.astimezone(settings.timezone).replace(tzinfo=None)
         target = m.asset.plate if m.asset else (f"Site {m.dest_location_code}" if m.dest_location_code else "")

@@ -5,7 +5,21 @@ data class StoreInfo(
     val locationName: String, val fuel: String, val capacityMl: Long?, val stockMl: Long,
     /** The pump on this tank has a litre meter the storekeeper reads at the start and end of the day. */
     val hasMeter: Boolean = false,
+    /** disposable, litres (counted in litres only) or tracked (each barrel has a QR label and a status). */
+    val barrelMode: String = "litres",
 )
+
+/** A reusable barrel with its own QR label. Its status never changes fuel stock. */
+data class BarrelInfo(val id: String, val code: String, val storeId: String, val status: String, val siteCode: String?) {
+    val active get() = status != "lost" && status != "disposed"
+}
+
+object BarrelStatus {
+    val choices = listOf("at_station" to "At the station", "in_transit" to "On the way", "at_site" to "At a site",
+        "in_use" to "In use", "empty" to "Empty", "lost" to "Lost")
+    fun label(status: String): String = choices.firstOrNull { it.first == status }?.second
+        ?: if (status == "disposed") "Disposed" else status
+}
 
 /** A pump meter reading of one tank. */
 data class MeterInfo(val id: String, val storeId: String, val readingMl: Long, val occurredAt: Long, val note: String, val pending: Int)
@@ -45,9 +59,14 @@ data class Movement(
     val photoFingerprint: String = "",
     /** The store the entry belongs to; for a purchase, the store the fuel is going to. */
     val storeId: String? = null,
-    /** On a receipt: the purchase in transit that arrived. */
+    /** On a receipt: the purchase or transfer in transit that arrived. */
     val purchaseId: String? = null,
+    /** On a transfer: the store the fuel is sent to. */
+    val destStoreId: String? = null,
 ) {
+    /** The store fuel in transit is going to: a purchase is kept under it, a transfer names it. */
+    val goingTo: String? get() = if (kind == "transfer") destStoreId else storeId
+
     fun signed(role: String): Boolean = role in signedRoles.split(",")
 
     val target: String
@@ -58,6 +77,7 @@ data class Movement(
             "receipt" -> "GOODS RECEIVED NOTE"
             "outside" -> "OUTSIDE STATION FUEL"
             "purchase" -> "FUEL PURCHASE - IN TRANSIT"
+            "transfer" -> "FUEL TRANSFER NOTE"
             "opening" -> "OPENING STOCK"
             else -> "STOCK ADJUSTMENT"
         }

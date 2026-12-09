@@ -39,6 +39,9 @@ sealed interface Route {
     data class Outside(val asset: Asset, val method: String) : Route
     data object OutsideChoice : Route
     data object Purchase : Route
+    data object Transfer : Route
+    data object Barrels : Route
+    data class Barrel(val barrelId: String) : Route
     data object Count : Route
     data class Meter(val storeId: String) : Route
     data object Slips : Route

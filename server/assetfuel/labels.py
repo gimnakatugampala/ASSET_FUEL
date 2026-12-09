@@ -47,6 +47,12 @@ def tank_sheet(stores) -> bytes:
     return _sheet(items, "No tanks selected")
 
 
+def barrel_sheet(barrels) -> bytes:
+    """Reusable barrel labels. The QR holds the barrel code (AF-B-000042): it names the barrel, not the fuel in it."""
+    items = [(b.code, b.code, f"Company barrel · {b.store.code if b.store else ''}", "Scan to identify · Asset Fuel") for b in barrels]
+    return _sheet(items, "No barrels selected")
+
+
 def _sheet(items: list[tuple[str, str, str, str]], empty: str) -> bytes:
     out = io.BytesIO()
     pdf = canvas.Canvas(out, pagesize=A4)

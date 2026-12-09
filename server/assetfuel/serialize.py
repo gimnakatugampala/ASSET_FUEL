@@ -23,7 +23,8 @@ def station(s: Station) -> dict:
 def store(s: Store, stock_ml: int | None = None) -> dict:
     data = {"id": s.id, "code": s.code, "name": s.name, "location_code": s.location_code,
             "location_name": s.location.name if s.location else "", "bc_location_code": s.bc_location_code,
-            "fuel": s.fuel, "capacity_ml": s.capacity_ml, "active": s.active, "has_meter": s.has_meter}
+            "fuel": s.fuel, "capacity_ml": s.capacity_ml, "active": s.active, "has_meter": s.has_meter,
+            "barrel_mode": s.barrel_mode}
     if stock_ml is not None:
         data["stock_ml"] = stock_ml
     return data
@@ -61,6 +62,7 @@ def movement(m: Movement, names: dict[str, str] | None = None) -> dict:
         "amount_cents": m.amount_cents, "receipt_date": m.receipt_date, "receipt_plate": m.receipt_plate,
         "read_litres_ml": m.read_litres_ml, "read_reference": m.read_reference, "read_amount_cents": m.read_amount_cents,
         "no_photo_reason": m.no_photo_reason, "photo_fingerprint": m.photo_fingerprint, "purchase_id": m.purchase_id,
+        "dest_store_id": m.dest_store_id, "dest_store_code": m.dest_store.code if m.dest_store else None,
     }
 
 
@@ -83,7 +85,7 @@ def correction(c: CorrectionRequest) -> dict:
 def alert(a: Alert) -> dict:
     return {"id": a.id, "rule": a.rule, "severity": a.severity, "title": a.title, "detail": a.detail,
             "movement_id": a.movement_id, "store_id": a.store_id, "asset_id": a.asset_id, "count_id": a.count_id,
-            "correction_id": a.correction_id, "bc_entry_no": a.bc_entry_no, "status": a.status,
+            "correction_id": a.correction_id, "bc_entry_no": a.bc_entry_no, "barrel_id": a.barrel_id, "status": a.status,
             "created_at": dt_to_ms(a.created_at), "resolved_by": a.resolved_by, "resolved_at": dt_to_ms(a.resolved_at),
             "resolution": a.resolution}
 
@@ -98,3 +100,19 @@ def bc_entry(e: BcEntry) -> dict:
 def meter(r) -> dict:
     return {"id": r.id, "store_id": r.store_id, "store_code": r.store.code if r.store else None, "reading_ml": r.reading_ml,
             "note": r.note, "recorded_by": r.recorded_by, "occurred_at": dt_to_ms(r.occurred_at)}
+
+
+def barrel(b) -> dict:
+    return {"id": b.id, "code": b.code, "store_id": b.store_id, "store_code": b.store.code if b.store else None,
+            "status": b.status, "site_code": b.site_code, "note": b.note, "active": b.status not in ("lost", "disposed"),
+            "label_printed_at": dt_to_ms(b.label_printed_at) if b.label_printed_at else None,
+            "updated_at": dt_to_ms(b.updated_at) if b.updated_at else None}
+
+
+def barrel_event(e, names: dict[str, str] | None = None) -> dict:
+    names = names or {}
+    return {"id": e.id, "barrel_id": e.barrel_id, "barrel_code": e.barrel.code if e.barrel else None,
+            "from_status": e.from_status, "to_status": e.to_status, "site_code": e.site_code, "note": e.note,
+            "state": e.state, "recorded_by": e.recorded_by, "recorded_by_name": names.get(e.recorded_by or "", None),
+            "occurred_at": dt_to_ms(e.occurred_at), "decided_at": dt_to_ms(e.decided_at) if e.decided_at else None,
+            "decision_note": e.decision_note}

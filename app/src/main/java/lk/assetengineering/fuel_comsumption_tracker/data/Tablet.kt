@@ -64,6 +64,7 @@ class Tablet private constructor(context: Context) {
         s.getString("id"), s.getString("code"), s.optString("name"), s.optString("location_code"),
         s.optString("location_name"), s.optString("fuel", "Diesel"),
         if (s.isNull("capacity_ml")) null else s.getLong("capacity_ml"), s.optLong("stock_ml"), s.optBoolean("has_meter"),
+        s.optString("barrel_mode", "litres"),
     )
 
     private fun loadTanks(): List<StoreInfo> {
@@ -165,8 +166,8 @@ class Tablet private constructor(context: Context) {
 
     fun receive(litresMl: Long, expectedMl: Long?, reference: String, photo: File?, signoff: Signoff,
                 evidence: Evidence = Evidence.NONE, purchase: Movement? = null): Movement {
-        // A purchase is received into the tank it was bought for.
-        val t = purchase?.storeId?.let { p -> tanks.firstOrNull { it.id == p } } ?: currentTank()
+        // A purchase or transfer is received into the tank it was sent to.
+        val t = purchase?.goingTo?.let { p -> tanks.firstOrNull { it.id == p } } ?: currentTank()
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("receipt", t)
         val draft = Movement(id, "receipt", slip, null, null, null, null, null, null, null, null, litresMl, litresMl, expectedMl,
             null, reference.trim(), "", "", "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, photo?.path, false,
@@ -236,6 +237,19 @@ class Tablet private constructor(context: Context) {
         return m
     }
 
+    /** Fuel sent from the current tank to another store. It leaves this tank now and is on the way until received. */
+    fun transfer(destination: StoreRef, litresMl: Long, note: String, signoff: Signoff): Movement {
+        val t = currentTank()
+        val id = Fuel.newId(); val time = now(); val slip = nextSlip("transfer", t)
+        val draft = Movement(id, "transfer", slip, "store", null, null, null, null, null, null, null, litresMl, -litresMl,
+            null, null, "", "", note.trim(), "", false, keeper?.id, keeper?.name, time, "pending", false, 1, null, null, false,
+            storeId = t.id, destStoreId = destination.id)
+        val m = saveSigned(draft, signoff, base("transfer", id, slip, litresMl, time).put("store_id", t.id)
+            .put("dest_store_id", destination.id).put("note", note.trim()))
+        changed()
+        return m
+    }
+
     /** Stores fuel can be bought for; this tablet's store first. */
     fun stores(): List<StoreRef> {
         val own = store?.let { StoreRef(it.id, it.code, it.name) }
@@ -263,6 +277,24 @@ class Tablet private constructor(context: Context) {
             .put("counted_ml", countedMl).put("note", note.trim()).put("recorded_by", keeper?.id).put("store_id", t.id))
         changed()
         return c
+    }
+
+    // ---------------------------------------------------------------- barrels
+
+    /** True when a tank at this location tracks each barrel by its QR label. */
+    val tracksBarrels: Boolean get() = tanks.any { it.barrelMode == "tracked" }
+
+    fun barrels(): List<BarrelInfo> = db.barrels().filter { b -> tanks.any { it.id == b.storeId } }
+
+    /** A barrel QR label reads AF-B-000042. */
+    fun barrelFromQr(code: String): BarrelInfo? = if (code.startsWith("AF-B-")) db.barrelByCode(code) else null
+
+    fun setBarrelStatus(b: BarrelInfo, status: String, siteCode: String?, note: String) {
+        val id = Fuel.newId()
+        db.saveBarrelEvent(id, b.id, status, siteCode, JSONObject().put("id", id).put("barrel_id", b.id).put("status", status)
+            .put("site_code", siteCode ?: JSONObject.NULL).put("note", note.trim()).put("occurred_at", now())
+            .put("recorded_by", keeper?.id))
+        changed()
     }
 
     // ---------------------------------------------------------------- pump meters
@@ -343,7 +375,7 @@ class Tablet private constructor(context: Context) {
             val items = db.outboxItems(200)
             val body = JSONObject().put("cursor", db.getLong("cursor"))
             val groups = mapOf("movement" to "movements", "count" to "counts", "correction" to "corrections", "reprint" to "reprints",
-                "meter" to "meters")
+                "meter" to "meters", "barrel_event" to "barrel_events")
             for ((type, key) in groups) {
                 val list = JSONArray()
                 items.filter { it.first == type }.take(if (type == "movement" || type == "reprint") 200 else 50).forEach { list.put(it.second) }

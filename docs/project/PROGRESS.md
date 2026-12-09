@@ -3,6 +3,7 @@
 Newest first. Branch: `claude/project-thread-kg8j22`.
 
 ## 2026-12-09
+- Admin web app moved, with its git history, to its own repository [ASSET_FUEL_WEB_ADMIN](https://github.com/gimnakatugampala/ASSET_FUEL_WEB_ADMIN) (asked by the user). `admin-web/` is removed here. The server stays in this repository and both the tablets and the admin app use it. Later admin changes go in the new repository.
 - Tanks: one tablet serves every tank at its location, with tank buttons and tank QR labels, per-tank stock and slips. Pump meter readings at the start and end of the day, compared with the slips (new "Pump meter differs from slips" alert). Admin app: tank QR labels, pump meter switch, readings with pumped vs slips, litres given today per tank. 44 server tests pass.
 - User asked to build everything left (see DECISIONS 2026-12-09). Order: count overdue and register health, deactivation guard, transfers between stores, barrel register, evidence history, reports and efficiency, station statement check, BC purchase orders (off), BC drafts (off), SMS/WhatsApp slot (off), station logins, fuel cards, tank sensors.
 

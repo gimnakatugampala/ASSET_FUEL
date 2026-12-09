@@ -90,6 +90,9 @@ class Store(Revisioned, Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     # The tank's pump has a litre meter that storekeepers read at the start and end of the day.
     has_meter: Mapped[bool] = mapped_column(Boolean, default=False)
+    # How this store handles barrels: disposable (single use), litres (counted only in litres),
+    # tracked (each reusable barrel has its own QR label and status).
+    barrel_mode: Mapped[str] = mapped_column(String(12), default="litres")
     location: Mapped[Location] = relationship()
 
 
@@ -148,9 +151,11 @@ class Station(Revisioned, Base):
 class Movement(Base):
     """One physical fuel event, written once by a tablet (or by an admin approval).
 
-    kinds: opening, receipt, issue, outside, purchase, adjustment
+    kinds: opening, receipt, issue, outside, purchase, transfer, adjustment
     A purchase is fuel bought at a station for barrels: it is "in transit" (no stock change) until the
     destination store receives it with a receipt that points back to it (purchase_id).
+    A transfer sends fuel from one store (store_id, stock goes down at once) to another (dest_store_id);
+    it is "on the way" until the receiving store records a receipt pointing back to it (purchase_id).
     Store stock = sum(store_delta_ml). Asset fuel = sum(asset_delta_ml).
     Corrections never edit a row; they add an `adjustment` row linked by `corrects_id`.
     """
@@ -160,7 +165,8 @@ class Movement(Base):
     kind: Mapped[str] = mapped_column(String(12), index=True)
     slip_no: Mapped[str] = mapped_column(String(40), unique=True)
     store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"), index=True)
-    dest_type: Mapped[str | None] = mapped_column(String(10))  # asset | site (issues only)
+    dest_type: Mapped[str | None] = mapped_column(String(10))  # asset | site (issues) | store (transfers)
+    dest_store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"), index=True)  # transfer: receiving store
     asset_id: Mapped[str | None] = mapped_column(ForeignKey("asset.id"), index=True)
     dest_location_code: Mapped[str | None] = mapped_column(String(20))
     station_id: Mapped[str | None] = mapped_column(ForeignKey("station.id"))
@@ -208,7 +214,8 @@ class Movement(Base):
     erp_linked_by: Mapped[str | None] = mapped_column(String(20))  # auto | manual
     erp_posted_at: Mapped[datetime | None] = mapped_column(UTC())
 
-    store: Mapped[Store | None] = relationship()
+    store: Mapped[Store | None] = relationship(foreign_keys=[store_id])
+    dest_store: Mapped[Store | None] = relationship(foreign_keys=[dest_store_id])
     asset: Mapped[Asset | None] = relationship()
     station: Mapped[Station | None] = relationship()
     recorder: Mapped[User | None] = relationship()
@@ -287,6 +294,46 @@ class Signature(Base):
     sha256: Mapped[str] = mapped_column(String(64))
 
 
+BARREL_STATUSES = ("at_station", "in_transit", "at_site", "in_use", "empty", "lost", "disposed")
+
+
+class Barrel(Revisioned, Base):
+    """A reusable barrel with its own QR label (AF-B-000042). Its status is packaging history only:
+    fuel stock changes only through receipts, issues and approved corrections."""
+    __tablename__ = "barrel"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    code: Mapped[str] = mapped_column(String(20), unique=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("store.id"), index=True)  # the store that owns it
+    status: Mapped[str] = mapped_column(String(12), default="at_station")
+    site_code: Mapped[str | None] = mapped_column(String(20))  # where it is now, when at a site
+    note: Mapped[str] = mapped_column(String(120), default="")
+    label_printed_at: Mapped[datetime | None] = mapped_column(UTC())
+    created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    store: Mapped[Store] = relationship()
+
+
+class BarrelEvent(Base):
+    """One status change of a barrel. A "lost" report waits for the admin (state pending) and changes
+    nothing until approved; every other change applies at once."""
+    __tablename__ = "barrel_event"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    barrel_id: Mapped[str] = mapped_column(ForeignKey("barrel.id"), index=True)
+    from_status: Mapped[str] = mapped_column(String(12))
+    to_status: Mapped[str] = mapped_column(String(12))
+    site_code: Mapped[str | None] = mapped_column(String(20))
+    note: Mapped[str] = mapped_column(String(250), default="")
+    state: Mapped[str] = mapped_column(String(10), default="applied")  # applied | pending | approved | rejected
+    recorded_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    device_id: Mapped[str | None] = mapped_column(ForeignKey("device.id"))
+    occurred_at: Mapped[datetime] = mapped_column(UTC(), index=True)
+    received_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    decided_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(UTC())
+    decision_note: Mapped[str] = mapped_column(String(250), default="")
+    barrel: Mapped[Barrel] = relationship()
+
+
 class MeterReading(Base):
     """The pump meter total of a tank, read by the storekeeper. Litres between two readings are
     compared with the slips issued from that tank in the same time."""
@@ -318,6 +365,7 @@ class Alert(Base):
     count_id: Mapped[str | None] = mapped_column(ForeignKey("stock_count.id"))
     correction_id: Mapped[str | None] = mapped_column(ForeignKey("correction.id"))
     bc_entry_no: Mapped[int | None] = mapped_column(BigInteger)
+    barrel_id: Mapped[str | None] = mapped_column(ForeignKey("barrel.id"))
     status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open | resolved
     created_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow, index=True)
     resolved_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
