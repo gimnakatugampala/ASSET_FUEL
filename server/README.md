@@ -128,3 +128,22 @@ The import is safe to run twice. Old storages become stores, and old asset names
 - **admin** can do everything: approve counts and corrections, change setup, resolve alerts, change thresholds and print labels.
 - **office** can see everything, mark slips as posted in BC, link BC entries and export to Excel.
 - **storekeeper** has no password. They sign in on the store tablet with a 4 to 6 digit PIN.
+
+## Demo on one PC (to try the flows)
+
+Needs Python 3.11+ and, for the admin app, Node 20+. Uses its own demo database; never point it at a live one.
+
+```
+cd server
+python -m venv .venv && .venv\Scripts\activate            (Windows; on Linux: source .venv/bin/activate)
+pip install -r requirements.txt
+set ASSET_FUEL_DATABASE_URL=sqlite:///demo.sqlite3
+python -m assetfuel.cli seed-demo                           (prints the sign-ins, PINs and a tablet setup code)
+
+REM build the admin app once, from the ASSET_FUEL_WEB_ADMIN checkout:  npm ci && npm run build
+set ASSET_FUEL_ADMIN_DIR=C:\path\to\ASSET_FUEL_WEB_ADMIN\dist
+uvicorn assetfuel.main:create_app --factory --host 0.0.0.0 --port 8000
+```
+
+- Admin app and station login: open `http://<PC address>:8000` on a phone or the PC.
+- Tablet: a **debug** APK accepts `http://<PC address>:8000` (the Android emulator uses `http://10.0.2.2:8000`). Type the setup code, then sign in with a storekeeper PIN.

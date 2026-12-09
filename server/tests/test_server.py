@@ -890,3 +890,17 @@ def test_tank_sensor_drop_and_stock_gap(client, setup, admin):
     assert detail["readings"][0]["recorded_ml"] == 900_000
     client.post(f"/api/v1/admin/stores/{store_id}/sensor-key", headers=admin)  # new key: the old one stops
     assert client.post("/api/v1/sensor/readings", headers=sensor, json={"level_litres": 1}).status_code == 401
+
+
+def test_demo_data_loads_into_an_empty_database(tmp_path, monkeypatch):
+    from assetfuel import demo
+    from assetfuel.config import settings as cfg
+    from assetfuel.main import create_app
+    monkeypatch.setattr(cfg, "photo_dir", str(tmp_path / "photos"))
+    app = create_app(f"sqlite:///{tmp_path / 'demo.sqlite3'}", run_jobs=False)
+    result = demo.seed(app)
+    assert len(result["tablet_code"]) == 8
+    with session() as db:
+        assert db.query(Movement).filter(Movement.kind == "issue").count() >= 20
+    with pytest.raises(SystemExit):
+        demo.seed(app)  # never over existing data

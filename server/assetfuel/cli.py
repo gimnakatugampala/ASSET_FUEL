@@ -4,6 +4,7 @@
     python -m assetfuel.cli bc-sync
     python -m assetfuel.cli import-legacy path/to/old-asset-fuel.sqlite3
     python -m assetfuel.cli run-checks
+    python -m assetfuel.cli seed-demo        (demo data into a new, empty database)
 """
 from __future__ import annotations
 
@@ -164,6 +165,24 @@ def import_legacy(args) -> int:
     return 0
 
 
+def seed_demo(_args) -> int:
+    from datetime import datetime
+    from . import demo
+    from .main import create_app
+    result = demo.seed(create_app(run_jobs=False))
+    expires = datetime.fromtimestamp(result["tablet_code_expires"] / 1000, settings.timezone)
+    print("Demo data ready.\n")
+    print(f"Admin app:     user {result['admin'][0]}  password {result['admin'][1]}")
+    print(f"Office:        user {result['office'][0]}  password {result['office'][1]}")
+    print(f"Station login: user {result['station'][0]}  password {result['station'][1]}")
+    print("Storekeeper PINs (tablet):")
+    for name, pin, store in result["keepers"]:
+        print(f"  {name:16} {pin}  ({store})")
+    print(f"\nTablet setup code for KDW-FUEL1: {result['tablet_code']}  (until {expires:%d %b %H:%M})")
+    print("More codes: admin app > Setup > Stores > KDW-FUEL1 > Set up a tablet.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="assetfuel")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -176,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=create_admin)
     sub.add_parser("bc-sync", help="Read locations and diesel ledger entries from Business Central now").set_defaults(func=bc_sync)
     sub.add_parser("run-checks", help="Run the time-based alert rules now").set_defaults(func=run_checks)
+    sub.add_parser("seed-demo", help="Fill a NEW, empty database with demo data to try the flows").set_defaults(func=seed_demo)
     p = sub.add_parser("import-legacy", help="Copy entries from the old server's SQLite file")
     p.add_argument("path")
     p.set_defaults(func=import_legacy)

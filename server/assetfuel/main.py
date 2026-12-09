@@ -4,7 +4,10 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
@@ -43,6 +46,19 @@ def create_app(database_url: str | None = None, run_jobs: bool | None = None) ->
     @app.get("/api/v1/health")
     def health():
         return {"ok": True, "version": __version__, "bc_enabled": settings.bc_enabled}
+
+    if settings.admin_dir and Path(settings.admin_dir, "index.html").is_file():
+        root = Path(settings.admin_dir).resolve()
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def admin_app(path: str):
+            # Files of the built admin app; any other path is a page of the app (client-side routing).
+            if path.startswith("api/"):
+                raise HTTPException(404, "Not found")
+            target = (root / path).resolve()
+            if path and target.is_file() and target.is_relative_to(root):
+                return FileResponse(target)
+            return FileResponse(root / "index.html")
 
     return app
 
