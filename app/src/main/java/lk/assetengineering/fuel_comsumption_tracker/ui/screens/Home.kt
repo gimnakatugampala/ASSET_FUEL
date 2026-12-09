@@ -86,6 +86,7 @@ fun HomeScreen(tablet: Tablet, nav: Nav, actions: Actions) {
             ListRow("station", "Outside station fuel", "For a vehicle, or fuel bought into barrels", onClick = { nav.go(Route.OutsideChoice) })
             ListRow("stock", "Check stock", "Measure the tank or barrels", onClick = { nav.go(Route.Count) })
             ListRow("truck", "Send fuel to another store", "A bowser or barrels taken to a site store", onClick = { nav.go(Route.Transfer) })
+            if (tablet.tracksBarrels) ListRow("qr", "Barrels", "Scan a barrel label to update where it is", onClick = { nav.go(Route.Barrels) })
             tablet.meterTanks().let { meters ->
                 if (meters.isNotEmpty()) ListRow("stock", "Pump meter reading", meters.joinToString(" · ") { it.code },
                     onClick = { nav.go(Route.Meter((meters.firstOrNull { it.id == tank.id } ?: meters.first()).id)) })

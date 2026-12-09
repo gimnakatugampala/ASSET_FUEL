@@ -75,6 +75,7 @@ private fun scanned(tablet: Tablet, nav: Nav, job: Job, contents: String?): Stri
         tablet.chooseTank(t.id)
         return "Tank ${t.code} chosen. Now scan the vehicle or machine."
     }
+    if (code.startsWith("AF-B-")) return "That is a barrel label ($code). To give fuel into barrels, choose the site from the list."
     val asset = tablet.db.assetByCode(code)
         ?: return "This QR label ($code) is not in the register. Choose from the list, and tell your supervisor."
     if (!asset.active) return "${asset.plate} is switched off and cannot receive fuel. Ask your supervisor."

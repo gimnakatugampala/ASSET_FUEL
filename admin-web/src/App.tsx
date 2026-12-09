@@ -14,6 +14,7 @@ import Setup from "./pages/Setup";
 import Assets, { AssetForm, Labels } from "./pages/Assets";
 import Stores, { StoreDetail, StoreForm } from "./pages/Stores";
 import Health from "./pages/Health";
+import Barrels, { BarrelDetail } from "./pages/Barrels";
 import People, { PersonForm } from "./pages/People";
 import Stations, { Locations } from "./pages/Places";
 import SettingsPage from "./pages/Settings";
@@ -68,6 +69,8 @@ export default function App() {
         <Route path="/setup/assets/:id" element={<AssetForm />} />
         <Route path="/setup/labels" element={<Labels />} />
         <Route path="/setup/health" element={<Health />} />
+        <Route path="/setup/barrels" element={<Barrels />} />
+        <Route path="/setup/barrels/:id" element={<BarrelDetail />} />
         <Route path="/setup/stores" element={<Stores />} />
         <Route path="/setup/stores/new" element={<StoreForm />} />
         <Route path="/setup/stores/:id" element={<StoreDetail />} />

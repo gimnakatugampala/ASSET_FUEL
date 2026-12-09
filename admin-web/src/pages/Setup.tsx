@@ -15,6 +15,7 @@ export default function Setup() {
       <Row icon="warn" to="/setup/health" title="Register health" sub="Counts overdue, missing labels, quiet tablets and storekeepers" />
       <p className="section">Places and people</p>
       <Row icon="store" to="/setup/stores" title="Stores and tablets" sub="Stock, opening balance, tablet setup codes" />
+      <Row icon="qr" to="/setup/barrels" title="Barrel register" sub="Reusable barrels with their own QR label and status" />
       <Row icon="user" to="/setup/people" title="People" sub="Storekeepers and PINs, admin and office accounts" />
       <Row icon="station" to="/setup/stations" title="Outside stations" sub="Filling stations used with a company slip" />
       <Row icon="site" to="/setup/locations" title="Locations and sites" sub="Copied from Business Central when the link is on" />

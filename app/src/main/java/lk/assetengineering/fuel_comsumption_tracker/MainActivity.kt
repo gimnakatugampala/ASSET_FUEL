@@ -43,6 +43,8 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HistoryScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HomeScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.MeterScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.TransferScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.BarrelsScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.BarrelScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.LitresScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideChoiceScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.OutsideScreen
@@ -184,6 +186,8 @@ private fun Screens(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit
         Route.OutsideChoice -> OutsideChoiceScreen(nav)
         Route.Purchase -> PurchaseScreen(tablet, nav, actions)
         Route.Transfer -> TransferScreen(tablet, nav, actions)
+        Route.Barrels -> BarrelsScreen(tablet, nav, actions)
+        is Route.Barrel -> BarrelScreen(tablet, nav, r.barrelId, sync)
         Route.Count -> CountScreen(tablet, nav, actions, sync)
         is Route.Meter -> MeterScreen(tablet, nav, r.storeId, sync)
         Route.Slips -> SlipsScreen(tablet, nav)

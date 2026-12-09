@@ -64,6 +64,7 @@ class Tablet private constructor(context: Context) {
         s.getString("id"), s.getString("code"), s.optString("name"), s.optString("location_code"),
         s.optString("location_name"), s.optString("fuel", "Diesel"),
         if (s.isNull("capacity_ml")) null else s.getLong("capacity_ml"), s.optLong("stock_ml"), s.optBoolean("has_meter"),
+        s.optString("barrel_mode", "litres"),
     )
 
     private fun loadTanks(): List<StoreInfo> {
@@ -278,6 +279,24 @@ class Tablet private constructor(context: Context) {
         return c
     }
 
+    // ---------------------------------------------------------------- barrels
+
+    /** True when a tank at this location tracks each barrel by its QR label. */
+    val tracksBarrels: Boolean get() = tanks.any { it.barrelMode == "tracked" }
+
+    fun barrels(): List<BarrelInfo> = db.barrels().filter { b -> tanks.any { it.id == b.storeId } }
+
+    /** A barrel QR label reads AF-B-000042. */
+    fun barrelFromQr(code: String): BarrelInfo? = if (code.startsWith("AF-B-")) db.barrelByCode(code) else null
+
+    fun setBarrelStatus(b: BarrelInfo, status: String, siteCode: String?, note: String) {
+        val id = Fuel.newId()
+        db.saveBarrelEvent(id, b.id, status, siteCode, JSONObject().put("id", id).put("barrel_id", b.id).put("status", status)
+            .put("site_code", siteCode ?: JSONObject.NULL).put("note", note.trim()).put("occurred_at", now())
+            .put("recorded_by", keeper?.id))
+        changed()
+    }
+
     // ---------------------------------------------------------------- pump meters
 
     fun meterTanks(): List<StoreInfo> = tanks.filter { it.hasMeter }
@@ -356,7 +375,7 @@ class Tablet private constructor(context: Context) {
             val items = db.outboxItems(200)
             val body = JSONObject().put("cursor", db.getLong("cursor"))
             val groups = mapOf("movement" to "movements", "count" to "counts", "correction" to "corrections", "reprint" to "reprints",
-                "meter" to "meters")
+                "meter" to "meters", "barrel_event" to "barrel_events")
             for ((type, key) in groups) {
                 val list = JSONArray()
                 items.filter { it.first == type }.take(if (type == "movement" || type == "reprint") 200 else 50).forEach { list.put(it.second) }

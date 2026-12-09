@@ -47,12 +47,14 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         if (oldVersion < 4) addMeterTable(db)
     }
 
-    /** Version 4: pump meter readings of each tank, and transfers between stores. */
+    /** Version 4: pump meter readings of each tank, transfers between stores, and the barrel register. */
     private fun addMeterTable(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE meter(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, reading_ml INTEGER NOT NULL,
             occurred_at INTEGER NOT NULL, note TEXT NOT NULL, pending INTEGER NOT NULL)""")
         db.execSQL("CREATE INDEX meter_store ON meter(store_id, occurred_at)")
         db.execSQL("ALTER TABLE movement ADD COLUMN dest_store_id TEXT")
+        db.execSQL("""CREATE TABLE barrel(id TEXT PRIMARY KEY, code TEXT NOT NULL, store_id TEXT NOT NULL, status TEXT NOT NULL,
+            site_code TEXT)""")
     }
 
     /** Version 3: station receipt details, what the camera read, purchases in transit. */
@@ -102,7 +104,7 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
     /** Wipes everything, for a tablet that is set up again for another store. */
     fun reset() {
         val db = writableDatabase
-        for (table in listOf("kv", "asset", "site", "station", "keeper", "movement", "stock_count", "correction", "outbox", "meter")) {
+        for (table in listOf("kv", "asset", "site", "station", "keeper", "movement", "stock_count", "correction", "outbox", "meter", "barrel")) {
             db.delete(table, null, null)
         }
     }
@@ -164,6 +166,16 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
                         put("id", c.getString("id")); put("slip_no", c.getString("slip_no")); put("expected_ml", c.getLong("expected_ml"))
                         put("counted_ml", c.getLong("counted_ml")); put("status", c.optString("status")); put("occurred_at", c.getLong("occurred_at"))
                         put("pending", 0)
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            data.optJSONArray("barrels")?.let { list ->
+                for (i in 0 until list.length()) {
+                    val b = list.getJSONObject(i)
+                    db.insertWithOnConflict("barrel", null, ContentValues().apply {
+                        put("id", b.getString("id")); put("code", b.getString("code")); put("store_id", b.getString("store_id"))
+                        put("status", b.optString("status", "at_station"))
+                        put("site_code", if (b.isNull("site_code")) null else b.optString("site_code"))
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
             }
@@ -321,6 +333,27 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
     fun issuedSinceMl(storeId: String, homeId: String, since: Long): Long = readableDatabase.rawQuery(
         "SELECT coalesce(sum(litres_ml),0) FROM movement WHERE kind='issue' AND pending<>2 AND coalesce(store_id, ?)=? AND occurred_at>?",
         arrayOf(homeId, storeId, since.toString())).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+
+    private fun toBarrel(c: Cursor) = BarrelInfo(c.str("id")!!, c.str("code")!!, c.str("store_id")!!, c.str("status") ?: "at_station",
+        c.str("site_code"))
+
+    fun barrels(): List<BarrelInfo> = query("SELECT * FROM barrel ORDER BY code", map = ::toBarrel)
+    fun barrel(id: String): BarrelInfo? = query("SELECT * FROM barrel WHERE id=?", arrayOf(id), ::toBarrel).firstOrNull()
+    fun barrelByCode(code: String): BarrelInfo? =
+        query("SELECT * FROM barrel WHERE upper(code)=?", arrayOf(code.uppercase()), ::toBarrel).firstOrNull()
+
+    /** A status change saved on the tablet. A loss waits for the admin, so the barrel keeps its status. */
+    fun saveBarrelEvent(id: String, barrelId: String, status: String, siteCode: String?, upload: JSONObject) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (status != "lost") db.execSQL("UPDATE barrel SET status=?, site_code=? WHERE id=?", arrayOf(status, siteCode, barrelId))
+            outbox(db, id, "barrel_event", upload)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     fun meters(storeId: String, limit: Int = 20): List<MeterInfo> =
         query("SELECT * FROM meter WHERE store_id=? AND pending<>2 ORDER BY occurred_at DESC LIMIT $limit", arrayOf(storeId)) {

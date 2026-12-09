@@ -97,6 +97,7 @@ export function StoreDetail() {
     await reload();
   });
   const setMeter = (has_meter: boolean) => action.run(async () => { await patch(`/admin/stores/${s.id}`, { has_meter }); await reload(); });
+  const setBarrels = (barrel_mode: string) => action.run(async () => { await patch(`/admin/stores/${s.id}`, { barrel_mode }); await reload(); });
   return (
     <Screen title={s.code} back>
       <KV rows={[["Name", s.name], ["Location", `${s.location_code} · ${s.location_name}`], ["BC location", s.bc_location_code], ["Fuel", s.fuel],
@@ -108,6 +109,15 @@ export function StoreDetail() {
       <Row title="The pump has a litre meter" sub="Start and end of day readings are compared with the slips from this tank."
         right={admin ? <Switch on={!!s.has_meter} label="Pump meter" onChange={setMeter} /> : (s.has_meter ? "Yes" : "No")} />
       {s.has_meter && <MeterReadings storeId={s.id} />}
+      <p className="section">Barrels</p>
+      <Field label="How this store handles barrels" hint="QR tracked: each reusable barrel gets its own label and the storekeeper scans it to say where it is">
+        <select value={s.barrel_mode ?? "litres"} disabled={!admin} onChange={(e) => setBarrels(e.target.value)}>
+          <option value="disposable">Disposable: single use, counted in litres only</option>
+          <option value="litres">Reusable, litres only: no barrel labels</option>
+          <option value="tracked">Reusable, QR tracked: each barrel has a label and status</option>
+        </select>
+      </Field>
+      {s.barrel_mode === "tracked" && <Row icon="qr" to={`/setup/barrels?store=${s.id}`} title="Barrels of this store" sub="Register, print labels, review losses" />}
       <p className="section">Tablets</p>
       {s.devices.length === 0 && <p className="note">No tablet yet.</p>}
       {s.devices.map((d) => (

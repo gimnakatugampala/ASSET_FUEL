@@ -5,7 +5,21 @@ data class StoreInfo(
     val locationName: String, val fuel: String, val capacityMl: Long?, val stockMl: Long,
     /** The pump on this tank has a litre meter the storekeeper reads at the start and end of the day. */
     val hasMeter: Boolean = false,
+    /** disposable, litres (counted in litres only) or tracked (each barrel has a QR label and a status). */
+    val barrelMode: String = "litres",
 )
+
+/** A reusable barrel with its own QR label. Its status never changes fuel stock. */
+data class BarrelInfo(val id: String, val code: String, val storeId: String, val status: String, val siteCode: String?) {
+    val active get() = status != "lost" && status != "disposed"
+}
+
+object BarrelStatus {
+    val choices = listOf("at_station" to "At the station", "in_transit" to "On the way", "at_site" to "At a site",
+        "in_use" to "In use", "empty" to "Empty", "lost" to "Lost")
+    fun label(status: String): String = choices.firstOrNull { it.first == status }?.second
+        ?: if (status == "disposed") "Disposed" else status
+}
 
 /** A pump meter reading of one tank. */
 data class MeterInfo(val id: String, val storeId: String, val readingMl: Long, val occurredAt: Long, val note: String, val pending: Int)

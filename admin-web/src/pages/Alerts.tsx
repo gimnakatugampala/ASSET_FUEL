@@ -16,6 +16,7 @@ const ICON: Record<string, string> = {
 export function alertLink(a: Alert): string {
   if (a.count_id) return `/counts/${a.count_id}`;
   if (a.correction_id) return `/corrections/${a.correction_id}`;
+  if (a.barrel_id) return `/setup/barrels/${a.barrel_id}`;
   return `/alerts/${a.id}`;
 }
 

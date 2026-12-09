@@ -4,6 +4,7 @@ Newest first. "User" is the project owner (GIMNA).
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-09 | Barrels (Figma H): each store chooses disposable, litres only, or QR tracked. Tracked barrels get codes AF-B-000001 and A4 QR labels from the admin app. The storekeeper scans a barrel and sets where it is (at the station, on the way, at a site, in use, empty). "Lost" needs a reason and waits for admin approval. Barrel status never changes fuel stock; fuel losses go through counts or corrections | Claude |
 | 2026-12-09 | Transfers between stores (TRF slips): fuel leaves the sending store's stock at once and enters the receiving store's stock only when its tablet records Add fuel against the transfer. A shortfall raises "Loss in transit"; not received within the transit hours raises "Purchase not received". BC status starts as waiting, for the office to post a transfer | Claude |
 | 2026-12-09 | Count overdue: each store should be counted every 7 days (setting). The alert closes itself when a count arrives. A Register health page lists counts due, missing opening stock, tanks over capacity, quiet tablets and storekeepers, missing PINs and unlabelled vehicles | Claude |
 | 2026-12-09 | A store cannot be closed while it holds fuel, has storekeepers or tablets on it, has slips waiting for BC (when the BC link is on), open counts or corrections, or deliveries on the way. A location cannot be switched off while it has open stores. The admin app lists everything to clear | Claude |
