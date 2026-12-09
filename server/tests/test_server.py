@@ -674,3 +674,23 @@ def test_photo_added_later_keeps_the_original(client, setup, admin):
     sync(client, setup, movements=[other])
     client.put(f"/api/v1/tablet/movements/{other['id']}/photo", headers=setup["tablet"], content=jpeg)
     assert any("99001" in a["detail"] or other["slip_no"] in a["title"] for a in _alerts(client, admin, "photo_reused"))
+
+
+# ---------------------------------------------------------------- reports
+
+def test_reports_by_ownership_supplier_work_site_and_efficiency(client, setup, admin):
+    day = date.today() - timedelta(days=1)
+    fills = [issue(setup, 50, hours_ago=30 - i * 7, reading=str(10_000 + i * 200), work_site_code="VIC01") for i in range(4)]
+    fills.append(issue(setup, 80, asset="digger", hours_ago=2, reading="1500"))
+    sync(client, setup, movements=fills)
+    q = f"start={(day - timedelta(days=2)).isoformat()}&end={date.today().isoformat()}"
+    own = {i["key"]: i for i in client.get(f"/api/v1/admin/reports/consumption?{q}&group=ownership", headers=admin).json()["items"]}
+    assert own["company"]["from_stores_ml"] == 200_000 and own["rented"]["from_stores_ml"] == 80_000
+    sup = client.get(f"/api/v1/admin/reports/consumption?{q}&group=supplier", headers=admin).json()["items"]
+    assert sup[0]["label"] == "Hire Co"
+    work = {i["key"]: i for i in client.get(f"/api/v1/admin/reports/consumption?{q}&group=work_site", headers=admin).json()["items"]}
+    assert work["VIC01"]["from_stores_ml"] == 200_000 and work["(not given)"]["from_stores_ml"] == 80_000
+    eff = {i["plate"]: i for i in client.get(f"/api/v1/admin/reports/efficiency?{q}", headers=admin).json()["items"]}
+    lorry = eff["LN-3374"]
+    assert lorry["status"] == "ok" and lorry["value"] == 4.0  # 600 km on the 150 L after the first reading
+    assert eff[next(p for p in eff if p != "LN-3374")]["status"] == "insufficient"

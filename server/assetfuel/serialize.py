@@ -61,7 +61,7 @@ def movement(m: Movement, names: dict[str, str] | None = None) -> dict:
         "signatures": [r for r in (m.signed_roles or "").split(",") if r],
         "amount_cents": m.amount_cents, "receipt_date": m.receipt_date, "receipt_plate": m.receipt_plate,
         "read_litres_ml": m.read_litres_ml, "read_reference": m.read_reference, "read_amount_cents": m.read_amount_cents,
-        "no_photo_reason": m.no_photo_reason, "photo_fingerprint": m.photo_fingerprint, "purchase_id": m.purchase_id,
+        "no_photo_reason": m.no_photo_reason, "photo_fingerprint": m.photo_fingerprint, "purchase_id": m.purchase_id, "work_site_code": m.work_site_code,
         "evidence_reviewed_at": dt_to_ms(m.evidence_reviewed_at) if m.evidence_reviewed_at else None,
         "dest_store_id": m.dest_store_id, "dest_store_code": m.dest_store.code if m.dest_store else None,
     }

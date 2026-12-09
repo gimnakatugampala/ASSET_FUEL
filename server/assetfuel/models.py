@@ -169,6 +169,7 @@ class Movement(Base):
     dest_store_id: Mapped[str | None] = mapped_column(ForeignKey("store.id"), index=True)  # transfer: receiving store
     asset_id: Mapped[str | None] = mapped_column(ForeignKey("asset.id"), index=True)
     dest_location_code: Mapped[str | None] = mapped_column(String(20))
+    work_site_code: Mapped[str | None] = mapped_column(String(20))  # where the vehicle or machine works, if told
     station_id: Mapped[str | None] = mapped_column(ForeignKey("station.id"))
     litres_ml: Mapped[int] = mapped_column(BigInteger)  # always positive, the amount on the slip
     store_delta_ml: Mapped[int] = mapped_column(BigInteger, default=0)

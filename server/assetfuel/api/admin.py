@@ -1101,7 +1101,7 @@ def put_settings(body: dict[str, str], user: User = Depends(admin_user), db: Ses
 # ---------------------------------------------------------------- reports
 
 @router.get("/reports/consumption")
-def consumption(start: date, end: date, group: str = Query(default="asset", pattern="^(asset|store|site|day)$"),
+def consumption(start: date, end: date, group: str = Query(default="asset", pattern="^(asset|store|site|day|ownership|supplier|work_site|type)$"),
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     since, until = _range(start, end)
     rows = db.scalars(select(Movement).where(Movement.kind.in_(("issue", "outside")), Movement.occurred_at >= since,
@@ -1121,6 +1121,26 @@ def consumption(start: date, end: date, group: str = Query(default="asset", patt
             if m.dest_type != "site":
                 continue
             key, label, extra = m.dest_location_code, m.dest_location_code, {}
+        elif group == "ownership":
+            if not m.asset:
+                continue
+            key = m.asset.ownership
+            label, extra = ("Company" if key == "company" else "Rented"), {}
+        elif group == "supplier":
+            if not m.asset or m.asset.ownership != "rented":
+                continue
+            key = m.asset.rental_supplier or "(supplier not set)"
+            label, extra = key, {}
+        elif group == "work_site":
+            # Barrels sent to a site count for that site; vehicles and machines for the site they work at.
+            key = m.dest_location_code if m.dest_type == "site" else (m.work_site_code or "(not given)")
+            label, extra = key, {}
+        elif group == "type":
+            if not m.asset:
+                continue
+            key = f"{m.asset.kind}:{m.asset.asset_type or ''}"
+            label = m.asset.asset_type or ("Machine" if m.asset.kind == "machine" else "Vehicle")
+            extra = {"kind": m.asset.kind}
         else:
             day = m.occurred_at.astimezone(settings.timezone).date().isoformat()
             key, label, extra = day, day, {}
@@ -1129,6 +1149,66 @@ def consumption(start: date, end: date, group: str = Query(default="asset", patt
         row["fills"] += 1
     items = sorted(totals.values(), key=lambda r: -(r["from_stores_ml"] + r["outside_ml"]))
     return {"start": start.isoformat(), "end": end.isoformat(), "group": group, "items": items}
+
+
+def _reading(text: str) -> float | None:
+    try:
+        value = float(text.replace(",", "").strip())
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+@router.get("/reports/efficiency")
+def efficiency(start: date, end: date, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """km per litre for vehicles and litres per hour for machines, only where the readings support it.
+
+    Fills are taken in time order. The fuel of every fill after the first reading is set against the distance
+    or hours between the first and last reading (fill to fill). An asset with fewer than 3 usable readings,
+    or readings that go backwards, shows "insufficient data" with fuel issued only.
+    """
+    since, until = _range(start, end)
+    rows = db.scalars(select(Movement).where(Movement.kind.in_(("issue", "outside")), Movement.asset_id.is_not(None),
+                                             Movement.occurred_at >= since, Movement.occurred_at < until)
+                      .order_by(Movement.occurred_at)).all()
+    by_asset: dict[str, list[Movement]] = {}
+    for m in rows:
+        by_asset.setdefault(m.asset_id, []).append(m)
+    items = []
+    for fills in by_asset.values():
+        asset = fills[0].asset
+        total = sum(m.litres_ml for m in fills)
+        read = [(m, _reading(m.reading)) for m in fills if _reading(m.reading) is not None]
+        item = {"asset_id": asset.id, "plate": asset.plate, "kind": asset.kind, "asset_type": asset.asset_type,
+                "ownership": asset.ownership, "fills": len(fills), "litres_ml": total, "readings": len(read),
+                "value": None, "unit": "km/L" if asset.kind == "vehicle" else "L/h", "status": "insufficient"}
+        values = [v for _, v in read]
+        if len(read) >= 3 and all(b >= a for a, b in zip(values, values[1:])):
+            span = values[-1] - values[0]
+            fuel_l = sum(m.litres_ml for m, _ in read[1:]) / 1000
+            if span > 0 and fuel_l > 0:
+                item["value"] = round(span / fuel_l, 2) if asset.kind == "vehicle" else round(fuel_l / span, 2)
+                item["span"] = span
+                item["status"] = "ok"
+        elif len(read) >= 2 and any(b < a for a, b in zip(values, values[1:])):
+            item["status"] = "readings_backwards"
+        items.append(item)
+    # Compare each asset with others of the same type: more than 30% worse is worth a look.
+    groups: dict[tuple, list[float]] = {}
+    for i in items:
+        if i["value"] is not None:
+            groups.setdefault((i["kind"], i["asset_type"]), []).append(i["value"])
+    for i in items:
+        same = sorted(groups.get((i["kind"], i["asset_type"]), []))
+        if i["value"] is None or len(same) < 3:
+            continue
+        median = same[len(same) // 2]
+        i["type_median"] = median
+        worse = i["value"] < median * 0.7 if i["kind"] == "vehicle" else i["value"] > median * 1.3
+        if worse:
+            i["status"] = "check"
+    items.sort(key=lambda i: (i["status"] != "check", i["status"] == "insufficient", -i["litres_ml"]))
+    return {"start": start.isoformat(), "end": end.isoformat(), "items": items}
 
 
 @router.get("/reports/movements.xlsx")

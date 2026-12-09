@@ -75,6 +75,7 @@ class MovementIn(BaseModel):
     dest_store_id: str | None = None  # purchase or transfer: the store the fuel goes to
     purchase_id: str | None = None  # receipt: the purchase or transfer in transit that arrived
     store_id: str | None = None  # the tank it was issued from or received into (default: the tablet's own tank)
+    work_site_code: str | None = None  # issue or outside fill: the site the vehicle or machine works at
 
 
 class CountIn(BaseModel):
@@ -254,6 +255,10 @@ def _accept_movement(db: Session, device: Device, data: MovementIn) -> Movement 
                  photo_fingerprint=data.photo_fingerprint.lower())
     if not FINGERPRINT.match(m.photo_fingerprint):
         raise Rejected("The photo fingerprint could not be read")
+    if data.work_site_code:
+        if db.get(Location, data.work_site_code.upper()) is None:
+            raise Rejected("Unknown work site")
+        m.work_site_code = data.work_site_code.upper()
     if data.kind == "receipt":
         m.store_delta_ml = data.litres_ml
         m.expected_ml = data.expected_ml
