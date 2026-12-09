@@ -138,7 +138,7 @@ class Tablet private constructor(context: Context) {
         .put("id", id).put("kind", kind).put("slip_no", slip).put("occurred_at", time).put("litres_ml", litresMl)
         .put("recorded_by", keeper?.id)
 
-    fun giveToAsset(asset: Asset, litresMl: Long, reading: String, scanMethod: String, signoff: Signoff): Movement {
+    fun giveToAsset(asset: Asset, litresMl: Long, reading: String, scanMethod: String, signoff: Signoff, workSite: String? = null): Movement {
         val t = currentTank()
         val id = Fuel.newId(); val time = now(); val slip = nextSlip("issue", t)
         val draft = Movement(id, "issue", slip, "asset", asset.id, asset.plate, asset.kind, asset.ownership, null, null, null,
@@ -146,7 +146,7 @@ class Tablet private constructor(context: Context) {
             "pending", false, 1, null, null, false, storeId = t.id)
         val m = saveSigned(draft, signoff, base("issue", id, slip, litresMl, time).put("dest_type", "asset").put("asset_id", asset.id)
             .put("store_id", t.id)
-            .put("reading", reading.trim()).put("scan_method", scanMethod))
+            .put("reading", reading.trim()).put("scan_method", scanMethod).put("work_site_code", workSite ?: JSONObject.NULL))
         changed()
         return m
     }

@@ -28,7 +28,8 @@ sealed interface Route {
     data class Choose(val job: Job) : Route
     data class Found(val job: Job, val asset: Asset) : Route
     data class Litres(val target: Target, val method: String) : Route
-    data class Confirm(val target: Target, val method: String, val litresMl: Long, val reading: String, val note: String) : Route
+    data class Confirm(val target: Target, val method: String, val litresMl: Long, val reading: String, val note: String,
+                       val workSite: String? = null) : Route
     /** The last step of Add fuel and Outside fuel: both sign, then the slip is saved by [save]. */
     data class Sign(
         val context: String, val heading: String, val litresMl: Long, val details: List<String>, val party: Party,

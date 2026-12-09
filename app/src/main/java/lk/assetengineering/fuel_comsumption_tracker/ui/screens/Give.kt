@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -187,6 +189,9 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
     var text by rememberSaveable { mutableStateOf("") }
     var reading by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
+    var workSite by rememberSaveable { mutableStateOf<String?>(null) }
+    var siteMenu by remember { mutableStateOf(false) }
+    val sites = remember(tablet.version) { tablet.db.workSites() }
     val ml = Fuel.parseMl(text)
     val stock = tablet.stockMl()
     val asset = (target as? Target.ToAsset)?.asset
@@ -202,12 +207,20 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
             QuickLitres(tablet.quickLitres()) { text = it.toString() }
             if (asset != null) Field(if (asset.isMachine) "Machine hours (if you can see them)" else "Odometer km (if you can see it)",
                 reading, { reading = it.filter { c -> c.isDigit() || c == '.' }.take(10) }, numeric = true)
-            else Field("Note, e.g. how many barrels (optional)", note, { note = it.take(100) })
+            if (asset != null && sites.isNotEmpty()) Box {
+                PlainButton("Working at: ${workSite?.let { c -> sites.firstOrNull { it.code == c }?.let { "${it.code} ${it.name}" } ?: c } ?: "not given (optional)"}") { siteMenu = true }
+                DropdownMenu(expanded = siteMenu, onDismissRequest = { siteMenu = false }) {
+                    DropdownMenuItem(text = { Text("Not given") }, onClick = { workSite = null; siteMenu = false })
+                    for (s in sites) DropdownMenuItem(text = { Text("${s.code} · ${s.name}", fontSize = 18.sp) },
+                        onClick = { workSite = s.code; siteMenu = false })
+                }
+            }
+            if (asset == null) Field("Note, e.g. how many barrels (optional)", note, { note = it.take(100) })
             if (asset != null && ml != null && limit != null && ml > limit) Banner("More than ${Fuel.litresWithUnit(limit)} for ${asset.plate}. Check the litres before saving.", Tone.Warn)
             else if (ml != null && ml > stock) Banner("More than the recorded stock (${Fuel.litresWithUnit(stock)}). Check the litres.", Tone.Warn)
             Spacer(Modifier.weight(1f))
             GoldButton("Next: sign", enabled = ml != null && ml > 0) {
-                nav.go(Route.Confirm(target, method, ml!!, reading, note))
+                nav.go(Route.Confirm(target, method, ml!!, reading, note, workSite))
             }
         }, right = {
             Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth(), keyHeight = 72.dp)
@@ -222,13 +235,14 @@ fun ConfirmScreen(tablet: Tablet, nav: Nav, r: Route.Confirm, sync: () -> Unit) 
     val details = listOfNotNull(
         tankContext(tablet).takeIf { it.isNotEmpty() }?.let { "From tank $it" },
         if (r.reading.isNotBlank()) "Reading ${r.reading}" else null,
+        r.workSite?.let { "Working at $it" },
         if (r.note.isNotBlank()) r.note else null,
         "Stock after: ${Fuel.litresWithUnit(after)}",
     )
     when (val t = r.target) {
         is Target.ToAsset -> SignScreen(tablet, nav, "Give fuel", "Give to ${t.asset.plate}", r.litresMl, details,
             Party.Driver, t.asset.id, "Storekeeper (issued by)",
-            { signoff -> tablet.giveToAsset(t.asset, r.litresMl, r.reading, r.method, signoff) }, sync)
+            { signoff -> tablet.giveToAsset(t.asset, r.litresMl, r.reading, r.method, signoff, r.workSite) }, sync)
         is Target.ToSite -> SignScreen(tablet, nav, "Give fuel", "Give to site ${t.site.code}", r.litresMl, details,
             Party.Collector, null, "Storekeeper (issued by)",
             { signoff -> tablet.giveToSite(t.site, r.litresMl, r.note, signoff) }, sync)

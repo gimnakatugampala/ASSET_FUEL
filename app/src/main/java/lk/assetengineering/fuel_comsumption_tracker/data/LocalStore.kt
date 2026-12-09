@@ -285,6 +285,11 @@ class LocalStore(context: Context) : SQLiteOpenHelper(context, "asset-fuel-table
         Site(it.str("code")!!, it.str("name") ?: "", true, true)
     }
 
+    /** Every active location, for "working at" on an issue. */
+    fun workSites(): List<Site> = query("SELECT * FROM site WHERE active=1 ORDER BY code") {
+        Site(it.str("code")!!, it.str("name") ?: "", true, it.flag("receives_barrels"))
+    }
+
     fun stations(): List<Station> = query("SELECT * FROM station WHERE active=1 ORDER BY name") {
         Station(it.str("id")!!, it.str("name") ?: "", it.str("branch") ?: "", true)
     }
