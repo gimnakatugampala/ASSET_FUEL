@@ -4,7 +4,7 @@
 
 It goes through the real API, so every check and alert works as it will in use:
 two locations with three tanks, storekeepers with PINs, vehicles and machines, filling
-stations, a week of slips (with a few suspicious ones that raise alerts), and a setup
+stations (no logins: their receipts are captured on the tablet), a week of slips (with a few suspicious ones that raise alerts), and a setup
 code for a real tablet or an emulator. Never run it on a live database.
 """
 from __future__ import annotations
@@ -22,7 +22,6 @@ from .security import hash_secret
 
 ADMIN = ("admin", "demo-admin-1")
 OFFICE = ("office", "demo-office-1")
-STATION = ("ceypetco", "demo-station-1")
 KEEPERS = (("Sunil Perera", "2580", "KDW-FUEL1"), ("Kamal Silva", "1470", "KDW-FUEL2"), ("Nimal Fernando", "3690", "CRSH01-FUEL"))
 
 
@@ -89,8 +88,6 @@ def seed(app) -> dict:
     }
     ceypetco = ok(c.post("/api/v1/admin/stations", headers=h, json={"name": "Ceypetco Kadawatha", "branch": "Kandy Rd"}))
     ok(c.post("/api/v1/admin/stations", headers=h, json={"name": "LIOC Kiribathgoda", "branch": "Colombo Rd"}))
-    ok(c.post("/api/v1/admin/users", headers=h, json={"name": "Ceypetco Kadawatha pump", "role": "station",
-                                                       "username": STATION[0], "password": STATION[1], "station_id": ceypetco["id"]}))
     ok(c.post(f"/api/v1/admin/barrels", headers=h, json={"store_id": stores["KDW-FUEL2"]["id"], "count": 6}))
 
     # A history tablet at each location sends a week of slips, as real tablets would.
@@ -179,5 +176,5 @@ def seed(app) -> dict:
 
     # The code for a real tablet (or the Android emulator) to join KDW-FUEL1.
     code = ok(c.post(f"/api/v1/admin/stores/{stores['KDW-FUEL1']['id']}/enroll-code", headers=h))
-    return {"admin": ADMIN, "office": OFFICE, "station": STATION, "keepers": KEEPERS, "tablet_code": code["code"],
+    return {"admin": ADMIN, "office": OFFICE, "keepers": KEEPERS, "tablet_code": code["code"],
             "tablet_code_expires": code["expires_at"]}

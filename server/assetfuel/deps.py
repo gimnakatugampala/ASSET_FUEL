@@ -27,23 +27,6 @@ def current_user(authorization: str | None = Header(default=None), db: Session =
     return user
 
 
-def any_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User:
-    """Admin, office or filling-station sign-in (for the pages every role shares)."""
-    claims = read_admin_token(_bearer(authorization))
-    if not claims:
-        raise HTTPException(401, "Your session has expired. Sign in again.")
-    user = db.get(User, claims["sub"])
-    if user is None or not user.active or user.role not in ("admin", "office", "station"):
-        raise HTTPException(401, "This account cannot sign in")
-    return user
-
-
-def station_user(user: User = Depends(any_user)) -> User:
-    if user.role != "station" or not user.station_id:
-        raise HTTPException(403, "This page is for filling station logins")
-    return user
-
-
 def admin_user(user: User = Depends(current_user)) -> User:
     if user.role != "admin":
         raise HTTPException(403, "Only an admin can do this")
