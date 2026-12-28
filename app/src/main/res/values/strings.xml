@@ -16,6 +16,7 @@
     <string name="need_store">store</string>
     <string name="need_station">station</string>
     <string name="need_note_photo">photo of the delivery note</string>
+    <string name="need_reason">why there is no photo</string>
     <string name="need_photo">photo of the receipt</string>
     <string name="still_needed">Still needed: %1$s</string>
     <string name="change">Change</string>
@@ -282,7 +283,6 @@
     <string name="photo_taken">Photo taken</string>
     <string name="photo_retake_hint">Tap to take it again.</string>
     <string name="photo_kept_hint">Tap to open the camera. The photo is kept for checking.</string>
-    <string name="receipt_typed_title">Typed in, no photo</string>
     <string name="receipt_typed_body">The admin will check this entry.</string>
     <string name="receipt_why_no_photo">Why no photo? (required)</string>
     <string name="receipt_take_photo_instead">Take a photo instead</string>

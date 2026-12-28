@@ -327,10 +327,27 @@ fun GoldButton(text: String, enabled: Boolean = true, modifier: Modifier = Modif
     }
 }
 
-/** In the bottom bar beside a grey gold button: the next thing it waits for. */
+/** Something to know before saving, shown beside the gold button. */
+data class Note(val text: String, val tone: Tone = Tone.Warn)
+
+/**
+ * The gold button with words beside it: while it is grey, the next thing it waits for ([needed]); after that, a warning about
+ * what was typed ([note]). Warnings about the litres belong here and never above the number pad: a line that appears there
+ * moves the keys, and the next tap types another number. Three lines are no higher than the button, so the bar keeps its height.
+ */
 @Composable
-fun RowScope.StillNeeded(what: String) = Text(stringResource(R.string.still_needed, what), fontSize = 17.sp, lineHeight = 24.sp, color = AF.WarnInk,
-    modifier = Modifier.weight(1f))
+fun RowScope.GoldWithNote(text: String, enabled: Boolean, needed: String?, note: Note? = null, icon: String? = null, onClick: () -> Unit) {
+    val shown = if (enabled) note else needed?.let { Note(stringResource(R.string.still_needed, it)) }
+    if (shown != null) {
+        val ink = when (shown.tone) { Tone.Ok -> AF.Green; Tone.Warn -> AF.WarnInk; Tone.Bad -> AF.RedInk }
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (enabled) AfIcon(if (shown.tone == Tone.Ok) "check" else "warn", ink, 26.dp, Modifier.padding(end = Gap.s))
+            Text(shown.text, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, color = ink, maxLines = 3,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+    GoldButton(text, enabled, Modifier.weight(1f), icon, onClick)
+}
 
 /** A secondary action: white with a thin border. */
 @Composable
@@ -380,7 +397,7 @@ fun OwnershipBadge(rented: Boolean) =
 fun ListRow(icon: String, title: String, sub: String = "", selected: Boolean = false, onClick: (() -> Unit)? = null,
             modifier: Modifier = Modifier, right: (@Composable () -> Unit)? = null) {
     val compact = LocalFit.current.compact
-    var m = modifier.fillMaxWidth().heightIn(min = if (compact) 64.dp else 76.dp).clip(Rounded)
+    var m = modifier.fillMaxWidth().heightIn(min = if (compact) 60.dp else 76.dp).clip(Rounded)
         .background(if (selected) AF.Mint else AF.Card).border(if (selected) 2.dp else 1.dp, if (selected) AF.Green else AF.Line, Rounded)
     if (onClick != null) m = m.clickable(role = Role.Button, onClick = onClick)
     Row(m.padding(horizontal = Gap.l, vertical = if (compact) Gap.s else Gap.m), verticalAlignment = Alignment.CenterVertically) {
@@ -510,10 +527,10 @@ fun LitresPanel(text: String, unit: String = stringResource(R.string.litres_unit
     // With a label the panel stands above the number pad, so on a short screen it is lower and the whole pad still fits.
     val low = compact && label.isNotEmpty()
     Row(
-        modifier.fillMaxWidth().heightIn(min = if (low) 72.dp else if (compact) 92.dp else 116.dp).clip(Rounded).background(AF.GreenDeep).padding(horizontal = Gap.xl),
+        modifier.fillMaxWidth().heightIn(min = if (low) 72.dp else if (compact) 92.dp else if (LocalFit.current.key < 90.dp) 100.dp else 116.dp).clip(Rounded).background(AF.GreenDeep).padding(horizontal = Gap.xl),
         horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Bottom,
     ) {
-        if (label.isNotEmpty()) Text(label, fontSize = 18.sp, lineHeight = 25.sp, color = Color.White, maxLines = 3,
+        if (label.isNotEmpty()) Text(label, fontSize = 18.sp, lineHeight = 25.sp, color = Color.White, maxLines = 2,
             modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(end = Gap.m))
         Text(text.ifEmpty { "0" }, fontSize = if (low) 44.sp else if (compact) 58.sp else 70.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             color = if (text.isEmpty()) Color.White.copy(alpha = 0.35f) else Color.White,

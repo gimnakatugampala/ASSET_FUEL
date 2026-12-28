@@ -40,13 +40,13 @@ fun TankPicker(tablet: Tablet, actions: Actions, title: String = stringResource(
     var problem by remember { mutableStateOf("") }
     val current = tablet.tank
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Gap.s)) {
-        Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
+        if (title.isNotEmpty()) Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Gap.s)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Gap.s)) {
                 for (row in tablet.tanks.chunked(3)) Row(horizontalArrangement = Arrangement.spacedBy(Gap.s)) { for (t in row) {
                     val on = t.id == current?.id
                     Row(
-                        Modifier.weight(1f).heightIn(min = 76.dp).clip(Rounded).background(if (on) AF.Green else AF.Card)
+                        Modifier.weight(1f).heightIn(min = if (LocalFit.current.compact) 64.dp else 76.dp).clip(Rounded).background(if (on) AF.Green else AF.Card)
                             .border(1.dp, if (on) AF.Green else AF.Line, Rounded)
                             .clickable(role = Role.Tab) { problem = ""; tablet.chooseTank(t.id) }.padding(horizontal = Gap.m, vertical = Gap.s),
                         verticalAlignment = Alignment.CenterVertically,

@@ -78,8 +78,12 @@ fun SignScreen(
 
     val signed = !other.isEmpty && !mine.isEmpty && (!withBoss || !boss.isEmpty)
     Screen(stringResource(R.string.sign_title), onBack = { nav.back() }, onHome = { nav.home() }, context = context, footer = {
-        if (!signed) StillNeeded(if (other.isEmpty) who else if (mine.isEmpty) stringResource(R.string.who_storekeeper) else stringResource(R.string.who_supervisor))
-        GoldButton(stringResource(R.string.sign_save_print), icon = "print", enabled = !saving && signed, modifier = Modifier.weight(1.6f), onClick = save)
+        GoldWithNote(stringResource(R.string.sign_save_print), enabled = !saving && signed, icon = "print", onClick = save, needed = when {
+            other.isEmpty -> who
+            mine.isEmpty -> stringResource(R.string.who_storekeeper)
+            !signed -> stringResource(R.string.who_supervisor)
+            else -> null
+        })
     }) {
         val first: @Composable (Modifier) -> Unit = { m ->
             SignBox(who, other, m) {

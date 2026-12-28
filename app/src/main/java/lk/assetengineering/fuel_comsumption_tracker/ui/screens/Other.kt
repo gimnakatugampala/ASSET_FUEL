@@ -68,7 +68,13 @@ fun CountScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
             if (sent) {
                 GoldButton(stringResource(R.string.done)) { nav.home() }
             } else {
-                GoldButton(stringResource(R.string.count_send), enabled = counted != null) {
+                val result = when {
+                    diff == null -> null
+                    diff == 0L -> Note(stringResource(R.string.count_matches), Tone.Ok)
+                    diff < 0 -> Note(stringResource(R.string.count_short, Fuel.litresWithUnit(-diff)))
+                    else -> Note(stringResource(R.string.count_more, Fuel.litresWithUnit(diff)))
+                }
+                GoldWithNote(stringResource(R.string.count_send), enabled = counted != null, needed = stringResource(R.string.litres_unit_long), note = result) {
                     tablet.count(counted!!, note)
                     sync()
                     sent = true
@@ -82,11 +88,6 @@ fun CountScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
             TankPicker(tablet, actions, stringResource(R.string.count_which_tank))
             SectionTitle(stringResource(R.string.count_enter))
             LitresPanel(text)
-            if (diff != null) when {
-                diff == 0L -> Banner(stringResource(R.string.count_matches), Tone.Ok)
-                diff < 0 -> Banner(stringResource(R.string.count_short, Fuel.litresWithUnit(-diff)), Tone.Warn)
-                else -> Banner(stringResource(R.string.count_more, Fuel.litresWithUnit(diff)), Tone.Warn)
-            }
         }, keypad = {
             Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
         }, rest = {

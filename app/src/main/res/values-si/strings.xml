@@ -17,6 +17,7 @@
     <string name="need_store">ගබඩාව</string>
     <string name="need_station">ෂෙඩ් එක</string>
     <string name="need_note_photo">ඩිලිවරි නෝට් එකේ ෆොටෝ එක</string>
+    <string name="need_reason">ෆොටෝ නැත්තේ ඇයි කියලා</string>
     <string name="need_photo">රිසිට් එකේ ෆොටෝ එක</string>
     <string name="still_needed">තව ඕනේ: %1$s</string>
     <string name="change">වෙනස් කරන්න</string>
@@ -283,7 +284,6 @@
     <string name="photo_taken">ෆොටෝ එක ගත්තා</string>
     <string name="photo_retake_hint">ආයෙත් ගන්න ඔබන්න.</string>
     <string name="photo_kept_hint">කැමරාව ඇරෙන්න ඔබන්න. ෆොටෝ එක පරීක්ෂාවට තියාගන්නවා.</string>
-    <string name="receipt_typed_title">ෆොටෝ නැතුව ටයිප් කළා</string>
     <string name="receipt_typed_body">ඇඩ්මින් මේක පරීක්ෂා කරනවා.</string>
     <string name="receipt_why_no_photo">ෆොටෝ නැත්තේ ඇයි? (අනිවාර්යයි)</string>
     <string name="receipt_take_photo_instead">ඒ වෙනුවට ෆොටෝ එකක් ගන්න</string>

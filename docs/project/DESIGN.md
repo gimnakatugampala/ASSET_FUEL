@@ -22,3 +22,4 @@ The people using the tablet are not used to apps. The user likes the layout of t
 5. Show a message only when the storekeeper has to know or do something. No explaining texts.
 6. Everything must fit an 8-inch tablet (about 961 x 529 dp free in landscape), in Sinhala too: all number keys and the main button visible.
 7. `BigChoice` measures its own space, so never put it in a row sized with `IntrinsicSize` (it crashes).
+8. Never show anything above the number pad that can appear while someone is typing: the keys move and the next tap types another number (3,955 L was saved as 3,622 L in a test). Warnings about the litres go beside the gold button (`GoldWithNote`).

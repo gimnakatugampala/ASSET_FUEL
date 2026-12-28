@@ -61,7 +61,8 @@ fun HomeScreen(tablet: Tablet, nav: Nav, actions: Actions) {
                         give(Modifier.fillMaxWidth().height(tile))
                         add(Modifier.fillMaxWidth().height(tile))
                     }
-                    Column(Modifier.weight(1f).fillMaxHeight().moreBelowScroll(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+                    Column(Modifier.weight(1f).fillMaxHeight().moreBelowScroll(),
+                        verticalArrangement = Arrangement.spacedBy(if (LocalFit.current.compact) Gap.s else Gap.m)) {
                         Side(tablet, nav, actions)
                     }
                 }
@@ -88,7 +89,7 @@ private fun Modifier.moreBelowScroll(): Modifier {
 @Composable
 private fun Side(tablet: Tablet, nav: Nav, actions: Actions) {
     // With several tanks each tank button shows its own stock, so the stock card is only for a location with one.
-    if (tablet.manyTanks) TankPicker(tablet, actions, scan = false) else Card(Modifier.fillMaxWidth()) {
+    if (tablet.manyTanks) TankPicker(tablet, actions, if (LocalFit.current.compact) "" else stringResource(R.string.tank_which), scan = false) else Card(Modifier.fillMaxWidth()) {
         val stock = tablet.stockMl()
         Text(stringResource(R.string.home_stock), fontSize = 17.sp, color = AF.Muted)
         Text(Fuel.litresWithUnit(stock), fontSize = 52.sp, fontWeight = FontWeight.SemiBold, color = if (stock < 0) AF.RedInk else AF.Green)
@@ -129,8 +130,8 @@ private fun TodoRow(t: Todo, nav: Nav) = AttentionRow(t.icon, t.title, t.sub, t.
 private fun AttentionRow(icon: String, title: String, sub: String, tone: Tone, onClick: () -> Unit) {
     val (color, ink) = if (tone == Tone.Bad) AF.Red to AF.RedInk else AF.Gold to AF.GoldInk
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(Rounded).background(color).clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = Gap.l, vertical = Gap.m),
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(Rounded).background(color).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = Gap.l, vertical = if (LocalFit.current.compact) Gap.s else Gap.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AfIcon(icon, ink, 32.dp)

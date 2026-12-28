@@ -164,9 +164,15 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
     val stock = tablet.stockMl()
     val asset = (target as? Target.ToAsset)?.asset
     val limit = asset?.let { tablet.issueLimitMl(it) }
+    val warning = when {
+        asset != null && ml != null && limit != null && ml > limit ->
+            Note(stringResource(R.string.litres_over_limit, Fuel.litresWithUnit(limit), asset.plate))
+        ml != null && ml > stock -> Note(stringResource(R.string.litres_over_stock, Fuel.litresWithUnit(stock)))
+        else -> null
+    }
 
     Screen(stringResource(R.string.litres_title), onBack = { nav.back() }, onHome = { nav.home() }, context = giveContext(tablet), footer = {
-        GoldButton(stringResource(R.string.next_sign), enabled = ml != null && ml > 0) {
+        GoldWithNote(stringResource(R.string.next_sign), enabled = ml != null && ml > 0, needed = stringResource(R.string.litres_unit_long), note = warning) {
             nav.go(Route.Confirm(target, method, ml!!, reading, note, workSite))
         }
     }) {
@@ -177,11 +183,6 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
             }
             LitresPanel(text)
             QuickLitres(tablet.quickLitres()) { text = it.toString() }
-            if (asset != null && ml != null && limit != null && ml > limit) {
-                Banner(stringResource(R.string.litres_over_limit, Fuel.litresWithUnit(limit), asset.plate), Tone.Warn)
-            } else if (ml != null && ml > stock) {
-                Banner(stringResource(R.string.litres_over_stock, Fuel.litresWithUnit(stock)), Tone.Warn)
-            }
         }, keypad = {
             Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
         }, rest = {
