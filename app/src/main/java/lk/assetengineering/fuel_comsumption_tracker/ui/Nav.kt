@@ -45,6 +45,8 @@ fun jobTitleRes(title: String): Int? = when (title) {
 
 sealed interface Route {
     data object Home : Route
+    /** The jobs done once in a while: sending fuel, barrels, pump meter. */
+    data object More : Route
     data class Choose(val job: Job) : Route
     data class Found(val job: Job, val asset: Asset) : Route
     data class Litres(val target: Target, val method: String) : Route

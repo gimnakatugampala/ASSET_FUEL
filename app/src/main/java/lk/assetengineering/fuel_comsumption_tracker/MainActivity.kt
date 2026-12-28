@@ -46,6 +46,7 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.screens.FoundScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HistoryScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.HomeScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.MeterScreen
+import lk.assetengineering.fuel_comsumption_tracker.ui.screens.MoreScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.TransferScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.BarrelsScreen
 import lk.assetengineering.fuel_comsumption_tracker.ui.screens.BarrelScreen
@@ -187,6 +188,7 @@ fun App(tablet: Tablet) {
 private fun Screens(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
     when (val r = nav.current) {
         Route.Home -> HomeScreen(tablet, nav, actions)
+        Route.More -> MoreScreen(tablet, nav)
         is Route.Choose -> ChooseScreen(tablet, nav, actions, r.job)
         is Route.Found -> FoundScreen(tablet, nav, actions, r.job, r.asset)
         is Route.Litres -> LitresScreen(tablet, nav, r.target, r.method)

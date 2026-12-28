@@ -12,17 +12,26 @@
     <string name="back">Back</string>
     <string name="home">Home</string>
     <string name="cancel">Cancel</string>
+    <string name="need_delivery">which delivery</string>
+    <string name="need_store">store</string>
+    <string name="need_station">station</string>
+    <string name="need_note_photo">photo of the delivery note</string>
+    <string name="need_reason">why there is no photo</string>
+    <string name="need_photo">photo of the receipt</string>
+    <string name="still_needed">Still needed: %1$s</string>
+    <string name="change">Change</string>
     <string name="done">Done</string>
     <string name="save">Save</string>
     <string name="saved_short">Saved.</string>
     <string name="no">No</string>
     <string name="btn_continue">Continue</string>
+    <string name="other_size">Other</string>
+    <string name="add_note">Add a note</string>
     <string name="checking">Checking…</string>
     <string name="loading">Loading…</string>
     <string name="next_sign">Next: sign</string>
     <string name="not_given">Not given</string>
     <string name="note_optional">Note (optional)</string>
-    <string name="optional_details">If you can see it (optional)</string>
     <string name="company">Company</string>
     <string name="rented">Rented</string>
     <string name="kind_vehicle">Vehicle</string>
@@ -35,9 +44,6 @@
     <string name="for_store">for %1$s</string>
     <string name="from_tank">From tank</string>
     <string name="into_tank">Into tank</string>
-    <string name="tap_to_change">Tap to change</string>
-    <string name="tap_to_change_asset">Tap to change the vehicle or machine</string>
-    <string name="tap_to_change_site">%1$s · tap to change</string>
     <string name="reading_km">Odometer km</string>
     <string name="reading_hours">Machine hours</string>
     <string name="printing">Printing…</string>
@@ -121,56 +127,40 @@
     <!-- Home -->
     <string name="home_sign_out">Sign out</string>
     <string name="home_give">Give fuel</string>
-    <string name="home_give_sub">Scan a vehicle or machine QR label, or choose a site</string>
+    <string name="home_give_sub">To a vehicle, machine or site</string>
     <string name="home_add">Add fuel</string>
-    <string name="home_add_sub">A bowser or barrels arrived at this store</string>
-    <string name="home_tank_picker">Giving and adding fuel from tank</string>
+    <string name="home_add_sub">A bowser or barrels arrived</string>
+    <string name="home_more_sub">Send fuel, barrels, pump meter</string>
+    <string name="home_more">Other work</string>
     <string name="home_stock">Recorded stock</string>
-    <string name="home_stock_tank">Recorded stock · %1$s</string>
+    <string name="home_refused_sub">Show your supervisor</string>
     <string name="home_sync_ok">Everything uploaded · %1$s</string>
-    <plurals name="home_sync_waiting">
-        <item quantity="one">%1$d slip waiting to upload. It is saved on this tablet.</item>
-        <item quantity="other">%1$d slips waiting to upload. They are saved on this tablet.</item>
-    </plurals>
-    <string name="home_sync_never">Not yet in touch with the office</string>
     <string name="home_photo_needed">Photo needed · %1$s</string>
-    <string name="home_photo_needed_default">The admin asked for a photo of this receipt.</string>
-    <string name="home_tap_to_add">Tap to add it.</string>
-    <string name="home_in_transit">On the way · %1$s</string>
-    <plurals name="home_in_transit_sub">
-        <item quantity="one">%1$d delivery not in stock yet. Tap when it arrives.</item>
-        <item quantity="other">%1$d deliveries not in stock yet. Tap when they arrive.</item>
+    <plurals name="home_coming">
+        <item quantity="one">%1$d delivery on the way</item>
+        <item quantity="other">%1$d deliveries on the way</item>
     </plurals>
     <plurals name="home_refused">
-        <item quantity="one">%1$d slip was not accepted by the office. Open Past slips and tell your supervisor.</item>
-        <item quantity="other">%1$d slips were not accepted by the office. Open Past slips and tell your supervisor.</item>
+        <item quantity="one">The office did not accept %1$d slip</item>
+        <item quantity="other">The office did not accept %1$d slips</item>
     </plurals>
-    <string name="home_offline">No internet. Keep working: slips upload when the internet is back.</string>
+    <string name="home_offline">No internet. Keep working, nothing is lost.</string>
     <string name="home_outside">Outside station fuel</string>
-    <string name="home_outside_sub">For a vehicle, or fuel bought into barrels</string>
     <string name="home_count">Check stock</string>
-    <string name="home_count_sub">Measure the tank or barrels</string>
     <string name="home_transfer">Send fuel to another store</string>
-    <string name="home_transfer_sub">A bowser or barrels taken to a site store</string>
     <string name="home_barrels">Barrels</string>
-    <string name="home_barrels_sub">Scan a barrel label to update where it is</string>
     <string name="home_meter">Pump meter reading</string>
     <string name="home_slips">Past slips</string>
-    <string name="home_slips_sub">Reprint, or ask the admin to fix one</string>
 
     <!-- Choose a vehicle or machine -->
     <string name="choose_title_give">Give fuel to…</string>
     <string name="choose_title_outside">Which vehicle or machine?</string>
     <string name="give_context_tank">Give fuel · from %1$s</string>
     <string name="choose_scan">Scan QR label</string>
-    <string name="choose_scan_sub">Vehicles and machines</string>
-    <string name="choose_no_label">No label, or it does not scan? Choose from the list.</string>
-    <string name="choose_search">Search plate or machine ID (numbers are enough)</string>
-    <string name="choose_tab_all">All</string>
+    <string name="choose_search">Search by number</string>
     <string name="choose_tab_vehicles">Vehicles</string>
     <string name="choose_tab_machines">Machines</string>
-    <string name="choose_tab_sites">Sites (barrels)</string>
-    <string name="choose_site_sub">%1$s · fuel goes into barrels</string>
+    <string name="choose_tab_sites">Sites</string>
     <string name="choose_nothing">Nothing found. Not listed? Ask your supervisor to add it in the admin app.</string>
     <string name="scan_tank_chosen">Tank %1$s chosen. Now scan the vehicle or machine.</string>
     <string name="scan_barrel_label">That is a barrel label (%1$s). To give fuel into barrels, choose the site from the list.</string>
@@ -179,19 +169,15 @@
 
     <!-- Is this the right one? -->
     <string name="found_title">Is this the right one?</string>
-    <string name="found_in_register">Found in the register</string>
-    <string name="found_label">Label %1$s</string>
     <string name="found_last_fuel">Last fuel from this store: %1$s · %2$s</string>
     <string name="found_yes">Yes, this one</string>
     <string name="found_scan_again">Scan again</string>
-    <string name="found_list">Choose from the list</string>
 
     <!-- Litres -->
     <string name="litres_title">How many litres?</string>
     <string name="litres_over_limit">More than %1$s for %2$s. Check the litres before saving.</string>
     <string name="litres_over_stock">More than the recorded stock (%1$s). Check the litres.</string>
-    <string name="litres_work_site">Working at: %1$s</string>
-    <string name="litres_work_site_none">not given (optional)</string>
+    <string name="litres_work_site">Work site</string>
     <string name="litres_note_barrels">Note, e.g. how many barrels (optional)</string>
 
     <!-- Lines on the sign screen -->
@@ -200,10 +186,7 @@
     <string name="detail_from_tank">From tank %1$s</string>
     <string name="detail_reading">Reading %1$s</string>
     <string name="detail_working_at">Working at %1$s</string>
-    <string name="detail_stock_after">Stock after: %1$s</string>
     <string name="detail_receipt">Receipt %1$s</string>
-    <string name="detail_stock_unchanged">Store stock does not change.</string>
-    <string name="detail_in_transit">On the way: no stock change yet</string>
     <string name="detail_barrels">%1$d barrels of %2$s</string>
     <string name="detail_po">PO / delivery note %1$s</string>
     <string name="detail_expected">Expected %1$s</string>
@@ -216,15 +199,12 @@
     <string name="role_sent_by">Storekeeper (sent by)</string>
 
     <!-- Sign -->
-    <string name="sign_title">Sign the slip</string>
-    <string name="sign_hint">Sign with a finger, like on the paper note.</string>
     <string name="sign_here">Sign here with your finger</string>
+    <string name="sign_title">Sign the slip</string>
+    <string name="sign_add_name">Add name</string>
     <string name="sign_supervisor_too">Supervisor signs too</string>
-    <string name="sign_waiting_for">Waiting for: %1$s</string>
     <string name="sign_save_print">Save and print</string>
-    <string name="sign_go_back">Go back and change</string>
     <string name="sign_not_saved">The slip was not saved. Try again. (%1$s)</string>
-    <string name="sign_name_optional">Name (optional)</string>
     <string name="sign_name">Name</string>
     <string name="sign_certified_by">Certified by</string>
     <string name="sign_clear">Clear</string>
@@ -261,25 +241,15 @@
 
     <!-- Saved -->
     <string name="saved_title">Saved</string>
-    <string name="saved_head_issue">Fuel given</string>
-    <string name="saved_head_receipt">Fuel received</string>
-    <string name="saved_head_outside">Outside fuel saved</string>
-    <string name="saved_head_purchase">Purchase saved</string>
-    <string name="saved_head_transfer">Fuel sent</string>
     <string name="saved_what_issue">%1$s given to %2$s</string>
     <string name="saved_what_receipt">%1$s added to the store</string>
     <string name="saved_what_purchase">%1$s on the way to %2$s</string>
     <string name="saved_what_transfer">%1$s sent to %2$s</string>
     <string name="saved_what_outside">%1$s for %2$s at %3$s</string>
     <string name="saved_slip_no">Slip %1$s</string>
-    <string name="saved_outside_hint_vehicle">Added to the vehicle\'s history. Store stock is unchanged.</string>
-    <string name="saved_outside_hint_machine">Added to the machine\'s history. Store stock is unchanged.</string>
-    <string name="saved_purchase_hint">Company stock purchase. Stock goes up when the store receives it with Add fuel.</string>
-    <string name="saved_transfer_hint">It is on the way. The other store adds it with Add fuel when it arrives; any loss goes to the admin.</string>
-    <string name="saved_stock_now">Stock now</string>
-    <string name="saved_stock_now_tank">Stock now in %1$s</string>
+    <string name="saved_purchase_hint">Stock goes up when the store receives it.</string>
+    <string name="saved_transfer_hint">The other store adds it when it arrives.</string>
     <string name="saved_below_authorised">%1$s below the authorised litres. The admin will see it.</string>
-    <string name="saved_uploaded">Uploaded to the office</string>
     <string name="saved_on_tablet">Saved on this tablet. It uploads when the internet is there.</string>
     <string name="saved_print_failed">The fuel is saved, but the slip did not print. %1$s</string>
     <string name="saved_another_give">Give fuel to another</string>
@@ -288,11 +258,7 @@
     <!-- Outside station fuel -->
     <string name="outside_choice_heading">Where did the fuel go?</string>
     <string name="outside_choice_vehicle">Vehicle or machine</string>
-    <string name="outside_choice_vehicle_sub">Fuel put straight into a vehicle or machine at the station</string>
     <string name="outside_choice_barrels">Into barrels</string>
-    <string name="outside_choice_barrels_sub">Fuel bought into barrels for company stock</string>
-    <string name="outside_for_vehicle">For a vehicle</string>
-    <string name="outside_for_machine">For a machine</string>
     <string name="outside_litres_on_receipt">Litres on the receipt</string>
     <string name="outside_below_slip">%1$s below the company slip. Only the receipt litres count.</string>
     <string name="outside_plate_on_receipt">Plate on the receipt</string>
@@ -305,36 +271,32 @@
     <string name="receipt_number">Receipt number</string>
     <string name="amount_paid">Amount paid (Rs)</string>
     <string name="receipt_date">Receipt date and time</string>
+    <string name="receipt_more">More from the receipt</string>
     <string name="receipt_duplicate_outside">Receipt %1$s is already saved (%2$s, %3$s). Nothing was added.</string>
     <string name="receipt_duplicate_purchase">Receipt %1$s is already saved (%2$s). Nothing was added. Open it from Past slips.</string>
     <string name="receipt_changed_value">The receipt was read as %1$s. A changed value goes to the admin.</string>
-    <string name="receipt_needed_hint">Take a photo of the receipt, or say why there is none.</string>
     <string name="photo_station_receipt">Photo of the station receipt</string>
     <string name="photo_delivery_note">Photo of the delivery note</string>
     <string name="photo_receipt_or_note">Photo of the receipt or delivery note</string>
 
     <!-- Receipt photo -->
     <string name="photo_taken">Photo taken</string>
-    <string name="photo_retake_hint">Tap to take it again. The first upload is kept for checking.</string>
+    <string name="photo_retake_hint">Tap to take it again.</string>
     <string name="photo_kept_hint">Tap to open the camera. The photo is kept for checking.</string>
-    <string name="receipt_typed_title">Typed in, no photo</string>
     <string name="receipt_typed_body">The admin will check this entry.</string>
     <string name="receipt_why_no_photo">Why no photo? (required)</string>
     <string name="receipt_take_photo_instead">Take a photo instead</string>
     <string name="receipt_photo_used">This photo is already used on %1$s. Nothing was added. Take a photo of the right receipt, or open the slip from Past slips.</string>
     <string name="receipt_reading">Reading the receipt…</string>
-    <string name="receipt_read_ok">Read from the receipt: %1$s. Check each value against the paper.</string>
+    <string name="receipt_read_ok">Read from the receipt: %1$s</string>
     <string name="receipt_unreadable">The receipt could not be read. Type the values from the paper.</string>
     <string name="receipt_no_photo">No photo? Type it in instead</string>
 
     <!-- Fuel bought into barrels -->
     <string name="purchase_title">Fuel for barrels</string>
-    <string name="purchase_context">Bought for company stock</string>
     <string name="purchase_litres_paid">Litres paid for</string>
-    <string name="purchase_barrels_title">The barrels</string>
-    <string name="purchase_barrels_hint">Count them as one batch. Nobody scans barrels one by one.</string>
+    <string name="step_how_many_barrels">How many barrels?</string>
     <string name="purchase_barrel_count">Number of barrels</string>
-    <string name="purchase_barrel_size">Barrel size</string>
     <string name="purchase_barrel_size_other">Barrel size in litres (if other)</string>
     <string name="purchase_seal_first">First seal number</string>
     <string name="purchase_seal_last">Last seal number</string>
@@ -342,30 +304,24 @@
     <string name="purchase_no_seals">No seal numbers: the admin is told the barrels travelled without seals.</string>
     <string name="purchase_seal_mismatch">%1$d seals for %2$d barrels. Check the seal numbers.</string>
     <string name="purchase_which_store">Which store is this fuel for?</string>
-    <string name="purchase_transit_title">On the way until the store receives it</string>
-    <string name="purchase_transit_body">Stock goes up only when the barrels arrive and the store checks the litres. Any shortfall goes to the admin.</string>
     <string name="purchase_sign_heading">Bought at %1$s for %2$s</string>
 
     <!-- Add fuel -->
-    <string name="receive_expected">Deliveries on the way</string>
-    <string name="receive_from_store">From %1$s · %2$s</string>
-    <string name="receive_in_transit">On the way · %1$s · receipt %2$s</string>
-    <string name="receive_tap_delivery">Tap the delivery that arrived, or record another delivery below.</string>
-    <string name="receive_count_arrived">Count the litres that arrived.</string>
-    <string name="receive_orders">Purchase orders from the office</string>
     <string name="receive_po_line">PO %1$s · %2$s to come</string>
     <string name="receive_expected_on">expected %1$s</string>
     <string name="receive_check_barrels">Check the barrels</string>
+    <string name="receive_other">Another delivery</string>
+    <string name="receive_which">Which delivery arrived?</string>
     <string name="receive_batch_left_sealed">%1$d × %2$s left the station, seals %3$s to %4$s.</string>
     <string name="receive_batch_left_unsealed">%1$d × %2$s left the station without seals.</string>
     <string name="receive_barrels_arrived">Barrels that arrived (count them)</string>
-    <string name="receive_barrels_missing">%1$d barrels missing: the admin is told.</string>
+    <string name="receive_barrels_missing">Barrels missing: %1$d. The admin is told.</string>
     <string name="receive_seals_question">Are all seals there and not broken?</string>
     <string name="receive_seals_ok">Yes, all good</string>
     <string name="receive_seals_which">Which seals are broken or missing?</string>
     <string name="receive_dip_these">Dip these barrels and write the litres in each:</string>
     <string name="receive_dip_field">Barrel with seal %1$s (litres)</string>
-    <string name="receive_count_hint">Litres that went into the tank or barrels</string>
+    <string name="receive_count_hint">How many litres arrived?</string>
     <string name="receive_short_transit">%1$s short: the admin gets a loss on the way alert.</string>
     <string name="receive_short_note">%1$s less than the delivery note. The admin will see it.</string>
     <string name="receive_all">Received all %1$s</string>
@@ -376,11 +332,9 @@
     <!-- Send fuel to another store -->
     <string name="transfer_job">Send fuel</string>
     <string name="transfer_which_store">Which store is the fuel going to?</string>
+    <string name="transfer_add_barrels">Add number of barrels</string>
     <string name="transfer_no_store">No other store is set up. Ask your supervisor.</string>
     <string name="transfer_litres">Litres sent</string>
-    <string name="transfer_barrels">Barrels (optional)</string>
-    <string name="transfer_info_title">On the way until the other store receives it</string>
-    <string name="transfer_info_body">It leaves this store\'s stock now. The other store checks the litres with Add fuel; any shortfall goes to the admin.</string>
     <string name="transfer_sign_heading">Send to %1$s</string>
     <plurals name="barrels">
         <item quantity="one">%1$d barrel</item>
@@ -389,8 +343,6 @@
 
     <!-- Check stock -->
     <string name="count_which_tank">Which tank are you measuring?</string>
-    <string name="count_recorded">Recorded</string>
-    <string name="count_measured">Measured</string>
     <string name="count_sent_match">Sent. The stock matches.</string>
     <string name="count_sent_diff">Sent. Your supervisor will look at the difference.</string>
     <string name="count_matches">Matches the recorded stock.</string>
@@ -416,8 +368,6 @@
     <string name="slip_no_photo">Typed in, no photo: %1$s</string>
     <string name="slip_refused">The office did not accept this slip: %1$s. Tell your supervisor.</string>
     <string name="slip_print_failed">The slip did not print. %1$s</string>
-    <string name="slip_fix_title">Need to fix a saved slip?</string>
-    <string name="slip_fix_body">Saved slips cannot be changed. Ask for a correction with a reason; an admin approves it.</string>
     <string name="slip_fix_button">Ask the admin to fix the litres</string>
     <string name="slip_add_photo">Add a photo of the receipt</string>
     <string name="slip_add_another_photo">Add another photo (%1$d added)</string>
@@ -457,14 +407,11 @@
     <string name="meter_start_of_day">Start of day</string>
     <string name="meter_end_of_day">End of day</string>
     <string name="meter_due">%1$s pump meter reading · %2$s</string>
-    <string name="meter_due_body">Read the litres total on the pump and enter it. Tap here.</string>
     <string name="meter_title">Pump meter</string>
     <string name="meter_reading">Meter reading</string>
     <string name="meter_reading_due">%1$s reading</string>
     <string name="meter_hint">Type the litres total shown on the pump of %1$s, with any number after the point.</string>
-    <string name="meter_last">Last reading</string>
-    <string name="meter_pumped">Pumped since</string>
-    <string name="meter_on_slips">On slips</string>
+    <string name="meter_last_line">Last reading: %1$s · %2$s</string>
     <string name="meter_saved">Saved. The admin compares the pump with the slips.</string>
     <string name="meter_lower">Lower than the last reading. Check the number on the pump.</string>
     <string name="meter_differs">The pump and the slips differ by %1$s. Check the number. If it is right, save it: the admin will look into it.</string>

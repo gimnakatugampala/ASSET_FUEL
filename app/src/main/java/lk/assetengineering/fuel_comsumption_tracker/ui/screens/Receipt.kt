@@ -3,7 +3,7 @@ package lk.assetengineering.fuel_comsumption_tracker.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,9 +12,8 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import lk.assetengineering.fuel_comsumption_tracker.camera.ReceiptScanner
 import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
@@ -25,9 +24,9 @@ import lk.assetengineering.fuel_comsumption_tracker.data.Tablet
 import androidx.compose.ui.res.stringResource
 import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.ui.Actions
-import lk.assetengineering.fuel_comsumption_tracker.ui.Hint
+import lk.assetengineering.fuel_comsumption_tracker.ui.BigChoice
+import lk.assetengineering.fuel_comsumption_tracker.ui.LocalFit
 import lk.assetengineering.fuel_comsumption_tracker.ui.Banner
-import lk.assetengineering.fuel_comsumption_tracker.ui.Card
 import lk.assetengineering.fuel_comsumption_tracker.ui.Field
 import lk.assetengineering.fuel_comsumption_tracker.ui.PlainButton
 import lk.assetengineering.fuel_comsumption_tracker.ui.Tone
@@ -99,10 +98,7 @@ fun stationOnReceipt(stations: List<Station>, text: String): Station? {
 fun ReceiptCapture(tablet: Tablet, actions: Actions, state: ReceiptState, label: String, onRead: (ReceiptRead) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (state.noPhoto) {
-            Card(Modifier.fillMaxWidth(), color = AF.Warn) {
-                Text(stringResource(R.string.receipt_typed_title), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AF.WarnInk)
-                Text(stringResource(R.string.receipt_typed_body), fontSize = 15.sp, color = AF.WarnInk)
-            }
+            Banner(stringResource(R.string.receipt_typed_body), Tone.Warn)
             Field(stringResource(R.string.receipt_why_no_photo), state.reason, { state.reason = it.take(150) })
             PlainButton(stringResource(R.string.receipt_take_photo_instead), icon = "camera") { state.noPhoto = false }
         } else {
@@ -115,7 +111,7 @@ fun ReceiptCapture(tablet: Tablet, actions: Actions, state: ReceiptState, label:
 private fun CaptureParts(tablet: Tablet, actions: Actions, state: ReceiptState, label: String, onRead: (ReceiptRead) -> Unit) {
     val scope = rememberCoroutineScope()
     run {
-        PhotoBox(state.photo, label) {
+        val take = {
             actions.takePhoto { file ->
                 if (file != null) scope.launch {
                     state.reading = true
@@ -141,9 +137,13 @@ private fun CaptureParts(tablet: Tablet, actions: Actions, state: ReceiptState, 
                 }
             }
         }
+        val photo = state.photo
+        if (photo != null) PhotoBox(photo, label, take)
+        else BigChoice("camera", label, Modifier.fillMaxWidth().height(if (LocalFit.current.key < 90.dp) 120.dp else 160.dp),
+            color = AF.Green, ink = Color.White, onClick = take)
         when {
             state.usedOn.isNotEmpty() -> Banner(stringResource(R.string.receipt_photo_used, state.usedOn), Tone.Bad)
-            state.reading -> Hint(stringResource(R.string.receipt_reading))
+            state.reading -> Banner(stringResource(R.string.receipt_reading), Tone.Ok)
             state.readDone && (state.readLitresMl != null || state.readNumber.isNotEmpty() || state.readAmountCents != null) ->
                 Banner(stringResource(R.string.receipt_read_ok, listOfNotNull(
                     state.readLitresMl?.let { Fuel.litresWithUnit(it) },

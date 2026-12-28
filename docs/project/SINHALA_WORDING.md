@@ -38,6 +38,13 @@ Please check these words with two or three storekeepers before the pilot. To cha
 | Pump meter reading (start / end of day) | පොම්ප මීටර් කියවීම (උදේ / හවස) | "Morning / evening" instead of "start / end of day" |
 | Company / Rented (vehicle) | සමාගමේ / කුලියට | |
 | Odometer (km) / Machine hours | ඔඩෝමීටරය (කි.මී.) / යන්ත්‍ර පැය | |
+| Other work | වෙනත් වැඩ | New (28 Dec): the line on Home for the jobs done once in a while |
+| 2 deliveries on the way | ඩිලිවරි 2 ක් එන ගමන් | New (28 Dec) |
+| Search by number | නම්බර් එකෙන් හොයන්න | New (28 Dec) |
+| Still needed: photo of the receipt | තව ඕනේ: රිසිට් එකේ ෆොටෝ එක | New (28 Dec): beside the grey button |
+| Change / Add name | වෙනස් කරන්න / නම දාන්න | New (28 Dec) |
+| Which delivery arrived? / How many litres arrived? | ආවේ කුමන ඩිලිවරි එකද? / ලීටර් කීයක් ආවද? | New (28 Dec) |
+| More from the receipt | රිසිට් එකේ අනිත් විස්තර | New (28 Dec) |
 
 ## Things that stay in English on purpose
 

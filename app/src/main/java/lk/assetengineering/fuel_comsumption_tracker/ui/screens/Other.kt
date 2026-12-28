@@ -68,37 +68,30 @@ fun CountScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) {
             if (sent) {
                 GoldButton(stringResource(R.string.done)) { nav.home() }
             } else {
-                PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.home() }
-                GoldButton(stringResource(R.string.count_send), enabled = counted != null, modifier = Modifier.weight(1.6f)) {
+                val result = when {
+                    diff == null -> null
+                    diff == 0L -> Note(stringResource(R.string.count_matches), Tone.Ok)
+                    diff < 0 -> Note(stringResource(R.string.count_short, Fuel.litresWithUnit(-diff)))
+                    else -> Note(stringResource(R.string.count_more, Fuel.litresWithUnit(diff)))
+                }
+                GoldWithNote(stringResource(R.string.count_send), enabled = counted != null, needed = stringResource(R.string.litres_unit_long), note = result) {
                     tablet.count(counted!!, note)
                     sync()
                     sent = true
                 }
             }
         }) {
-        KeypadPanes(leftWeight = 1.2f, top = {
-            if (!sent) TankPicker(tablet, actions, stringResource(R.string.count_which_tank))
-            Row(horizontalArrangement = Arrangement.spacedBy(Gap.m)) {
-                Stat(stringResource(R.string.count_recorded), Fuel.litresWithUnit(recorded), Modifier.weight(1f))
-                Stat(stringResource(R.string.count_measured), if (counted == null) "–" else Fuel.litresWithUnit(counted), Modifier.weight(1f),
-                    valueColor = AF.Green)
-            }
-            if (sent) {
-                Banner(stringResource(if (diff == 0L) R.string.count_sent_match else R.string.count_sent_diff), Tone.Ok)
-            } else if (diff != null) when {
-                diff == 0L -> Banner(stringResource(R.string.count_matches), Tone.Ok)
-                diff < 0 -> Banner(stringResource(R.string.count_short, Fuel.litresWithUnit(-diff)), Tone.Warn)
-                else -> Banner(stringResource(R.string.count_more, Fuel.litresWithUnit(diff)), Tone.Warn)
-            }
-        }, keypad = {
+        if (sent) ScrollBody(maxWidth = 760.dp) {
+            Banner(stringResource(if (diff == 0L) R.string.count_sent_match else R.string.count_sent_diff), Tone.Ok)
+            Hint(stringResource(R.string.count_hint))
+        } else KeypadPanes(leftWeight = 1.2f, top = {
+            TankPicker(tablet, actions, stringResource(R.string.count_which_tank))
             SectionTitle(stringResource(R.string.count_enter))
             LitresPanel(text)
-            Keypad({ if (!sent) text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
+        }, keypad = {
+            Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
         }, rest = {
-            if (!sent) {
-                Field(stringResource(R.string.count_note), note, { note = it.take(200) })
-                Hint(stringResource(R.string.count_hint))
-            }
+            Extra(stringResource(R.string.add_note)) { Field(stringResource(R.string.count_note), note, { note = it.take(200) }) }
         })
     }
 }
@@ -145,8 +138,9 @@ fun SlipsScreen(tablet: Tablet, nav: Nav) {
     Screen(stringResource(R.string.home_slips), onBack = { nav.back() }, onHome = { nav.home() }) {
         ListBody(header = if (list.isEmpty()) ({ Hint(stringResource(R.string.slips_none)) }) else null) {
             items(list, key = { it.id }) { m ->
-                ListRow(movementIcon(m), m.slipNo, "${movementLine(tablet, m)} · ${Fuel.shortWhen(m.occurredAt)}",
-                    onClick = { nav.go(Route.Slip(m.id)) }) { UploadBadge(m) }
+                // A badge only when something is not finished; "uploaded" is shown on the slip itself.
+                ListRow(movementIcon(m), movementLine(tablet, m), "${Fuel.shortWhen(m.occurredAt)} · ${m.slipNo}",
+                    onClick = { nav.go(Route.Slip(m.id)) }, right = if (m.pending != 0) ({ UploadBadge(m) }) else null)
             }
         }
     }
@@ -188,10 +182,6 @@ fun SlipScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) {
             }
             printError?.let { Banner(stringResource(R.string.slip_print_failed, it), Tone.Bad) }
             if (m.kind in signedKinds && m.pending != 2 && fixes.none { it.status == "open" }) {
-                Card(Modifier.fillMaxWidth(), color = AF.Warn) {
-                    Text(stringResource(R.string.slip_fix_title), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AF.WarnInk)
-                    Text(stringResource(R.string.slip_fix_body), fontSize = 15.sp, color = AF.WarnInk)
-                }
                 PlainButton(stringResource(R.string.slip_fix_button), icon = "fix") { nav.go(Route.Fix(m.id)) }
             }
             if (m.kind in listOf("receipt", "outside", "purchase", "transfer") && m.pending != 2) {
@@ -217,9 +207,7 @@ fun FixScreen(tablet: Tablet, nav: Nav, movementId: String, sync: () -> Unit) {
         "Fuel was returned to the store" to R.string.fix_reason_returned,
     )
     Screen(stringResource(R.string.fix_title), onBack = { nav.back() }, onHome = { nav.home() }, footer = {
-        PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.back() }
-        GoldButton(stringResource(R.string.fix_send), enabled = ml != null && ml != m.litresMl && reason.trim().length >= 2,
-            modifier = Modifier.weight(1.6f)) {
+        GoldButton(stringResource(R.string.fix_send), enabled = ml != null && ml != m.litresMl && reason.trim().length >= 2) {
             tablet.askToFix(m, ml!!, reason)
             sync()
             nav.back()
