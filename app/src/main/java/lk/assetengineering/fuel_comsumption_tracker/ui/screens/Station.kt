@@ -437,12 +437,8 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                     if (n < (batch.barrelCount ?: 0)) Banner(stringResource(R.string.receive_barrels_missing, (batch.barrelCount ?: 0) - n), Tone.Bad)
                 }
                 SectionTitle(stringResource(R.string.receive_seals_question))
-                Row(horizontalArrangement = Arrangement.spacedBy(Gap.s)) {
-                    ListRow("check", stringResource(R.string.receive_seals_ok), selected = sealsOk == true, onClick = { sealsOk = true },
-                        modifier = Modifier.weight(1f)) {}
-                    ListRow("warn", stringResource(R.string.no), selected = sealsOk == false, onClick = { sealsOk = false },
-                        modifier = Modifier.weight(1f)) {}
-                }
+                ListRow("barrel", stringResource(R.string.receive_seals_ok), selected = sealsOk == true, onClick = { sealsOk = true }) {}
+                ListRow("warn", stringResource(R.string.no), selected = sealsOk == false, onClick = { sealsOk = false }) {}
                 if (sealsOk == false) Field(stringResource(R.string.receive_seals_which), sealNote, { sealNote = it.take(200) })
             }, right = {
                 if (dipSeals.isNotEmpty()) {

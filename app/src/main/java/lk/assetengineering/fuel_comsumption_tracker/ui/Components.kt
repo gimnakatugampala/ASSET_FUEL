@@ -75,9 +75,10 @@ val Pill = RoundedCornerShape(50)
 
 /**
  * How much room a screen has. [wide]: landscape with room for two panes side by side.
- * [compact]: short screen (an 8-inch tablet in landscape), so keys and panels shrink a little.
+ * [compact]: short screen, so keys and panels shrink a little. An 8-inch Galaxy Tab A in landscape is 601 dp high with
+ * the system bars, a 10.1-inch one 800 dp. [key]: height of a number key, so the whole pad and what follows it fit.
  */
-data class Fit(val wide: Boolean, val compact: Boolean)
+data class Fit(val wide: Boolean, val compact: Boolean, val key: Dp = 90.dp)
 
 val LocalFit = staticCompositionLocalOf { Fit(wide = true, compact = false) }
 
@@ -112,7 +113,10 @@ fun Screen(
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize().background(AF.Cream)) {
-        val fit = Fit(wide = maxWidth >= 720.dp && maxWidth > maxHeight, compact = maxHeight < 600.dp)
+        val wide = maxWidth >= 720.dp && maxWidth > maxHeight
+        val compact = maxHeight < 680.dp
+        // An 8-inch tablet held upright is 962 dp high, a 10.1-inch one 1280 dp.
+        val fit = Fit(wide, compact, key = if (compact) 60.dp else if (wide) 90.dp else if (maxHeight < 1050.dp) 76.dp else 96.dp)
         CompositionLocalProvider(LocalFit provides fit) {
             // The app draws edge to edge (Android 15+), so the header and footer pad themselves
             // clear of the status bar, the navigation bar and the keyboard.
@@ -468,7 +472,7 @@ fun Banner(text: String, tone: Tone = Tone.Ok, modifier: Modifier = Modifier) {
 @Composable
 fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier = Modifier, keyHeight: Dp? = null) {
     val fit = LocalFit.current
-    val height = keyHeight ?: if (fit.compact) 60.dp else if (fit.wide) 90.dp else 96.dp
+    val height = keyHeight ?: fit.key
     val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf(if (decimal) "." else "", "0", "<"))
     val delete = stringResource(R.string.key_delete)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Gap.s)) {

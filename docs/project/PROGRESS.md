@@ -66,6 +66,10 @@ Newest first. Branch: `claude/project-thread-kg8j22` (tablet UI and Sinhala: `cl
 - Moved the old server to `server/legacy/`.
 - In progress: new server in `server/assetfuel/` (config, database, tables, security, ledger rules, alert rules done; API, BC read link, email, labels, Excel next).
 
+## 2026-12-28 (first test of 2.3 on the emulator)
+- Builds on the PC, 20 unit tests pass, Give fuel works from start to a slip on the server, no crash.
+- Fixed after it: number pad, Clear and Add buttons fit an 8-inch tablet both ways up; the seal answers are one under the other so Sinhala is not cut; a signature keeps every finger position on a slow tablet.
+
 ## Next
 1. Try it on a Galaxy Tab A (2019) with the server and a printer; tune receipt reading with real station receipts.
 2. Pilot: install the server where it can reach BC, publish BC pages 15 and 38 (and 518 for POs), enrol the pilot tablet.
