@@ -327,6 +327,11 @@ fun GoldButton(text: String, enabled: Boolean = true, modifier: Modifier = Modif
     }
 }
 
+/** In the bottom bar beside a grey gold button: the next thing it waits for. */
+@Composable
+fun RowScope.StillNeeded(what: String) = Text(stringResource(R.string.still_needed, what), fontSize = 17.sp, lineHeight = 24.sp, color = AF.WarnInk,
+    modifier = Modifier.weight(1f))
+
 /** A secondary action: white with a thin border. */
 @Composable
 fun PlainButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, color: Color = AF.Ink, icon: String? = null,
@@ -374,10 +379,11 @@ fun OwnershipBadge(rented: Boolean) =
 @Composable
 fun ListRow(icon: String, title: String, sub: String = "", selected: Boolean = false, onClick: (() -> Unit)? = null,
             modifier: Modifier = Modifier, right: (@Composable () -> Unit)? = null) {
-    var m = modifier.fillMaxWidth().heightIn(min = 76.dp).clip(Rounded)
+    val compact = LocalFit.current.compact
+    var m = modifier.fillMaxWidth().heightIn(min = if (compact) 64.dp else 76.dp).clip(Rounded)
         .background(if (selected) AF.Mint else AF.Card).border(if (selected) 2.dp else 1.dp, if (selected) AF.Green else AF.Line, Rounded)
     if (onClick != null) m = m.clickable(role = Role.Button, onClick = onClick)
-    Row(m.padding(horizontal = Gap.l, vertical = Gap.m), verticalAlignment = Alignment.CenterVertically) {
+    Row(m.padding(horizontal = Gap.l, vertical = if (compact) Gap.s else Gap.m), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(44.dp).clip(CircleShape).background(if (selected) AF.Card else AF.Mint), contentAlignment = Alignment.Center) {
             AfIcon(if (selected) "check" else icon, AF.Green, 24.dp)
         }
@@ -497,18 +503,22 @@ fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier 
     }
 }
 
-/** The dark panel that shows the litres being typed. */
+/** The dark panel that shows the litres being typed. [label] says which litres, where the screen title does not. */
 @Composable
-fun LitresPanel(text: String, unit: String = stringResource(R.string.litres_unit_long), modifier: Modifier = Modifier) {
+fun LitresPanel(text: String, unit: String = stringResource(R.string.litres_unit_long), modifier: Modifier = Modifier, label: String = "") {
     val compact = LocalFit.current.compact
+    // With a label the panel stands above the number pad, so on a short screen it is lower and the whole pad still fits.
+    val low = compact && label.isNotEmpty()
     Row(
-        modifier.fillMaxWidth().heightIn(min = if (compact) 92.dp else 116.dp).clip(Rounded).background(AF.GreenDeep).padding(horizontal = Gap.xl),
+        modifier.fillMaxWidth().heightIn(min = if (low) 72.dp else if (compact) 92.dp else 116.dp).clip(Rounded).background(AF.GreenDeep).padding(horizontal = Gap.xl),
         horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Bottom,
     ) {
-        Text(text.ifEmpty { "0" }, fontSize = if (compact) 58.sp else 70.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        if (label.isNotEmpty()) Text(label, fontSize = 18.sp, lineHeight = 25.sp, color = Color.White, maxLines = 3,
+            modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(end = Gap.m))
+        Text(text.ifEmpty { "0" }, fontSize = if (low) 44.sp else if (compact) 58.sp else 70.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             color = if (text.isEmpty()) Color.White.copy(alpha = 0.35f) else Color.White,
             modifier = Modifier.padding(bottom = if (compact) 6.dp else 10.dp))
-        Text(unit, fontSize = 20.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(start = Gap.m, bottom = if (compact) 18.dp else 24.dp))
+        Text(unit, fontSize = 20.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(start = Gap.m, bottom = if (low) 14.dp else if (compact) 18.dp else 24.dp))
     }
 }
 

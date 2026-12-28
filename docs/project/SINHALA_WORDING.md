@@ -38,17 +38,17 @@ Please check these words with two or three storekeepers before the pilot. To cha
 | Pump meter reading (start / end of day) | පොම්ප මීටර් කියවීම (උදේ / හවස) | "Morning / evening" instead of "start / end of day" |
 | Company / Rented (vehicle) | සමාගමේ / කුලියට | |
 | Odometer (km) / Machine hours | ඔඩෝමීටරය (කි.මී.) / යන්ත්‍ර පැය | |
-| Other work | වෙනත් වැඩ | New (28 Dec): the button on Home for the jobs done once in a while |
-| 2 deliveries on the way / 3 things to do | ඩිලිවරි 2 ක් එන ගමන් / කරන්න වැඩ 3 ක් තියෙනවා | New (28 Dec) |
-| Choose from the list / Barrels for a site | ලැයිස්තුවෙන් තෝරන්න / සයිට් එකකට බැරල් | New (28 Dec) |
-| Type the numbers on the plate | නම්බර් ප්ලේට් එකේ ඉලක්කම් ගහන්න | New (28 Dec) |
-| Driver: sign here / Add name | රියදුරු: මෙතන අත්සන් කරන්න / නම දාන්න | New (28 Dec) |
+| Other work | වෙනත් වැඩ | New (28 Dec): the line on Home for the jobs done once in a while |
+| 2 deliveries on the way | ඩිලිවරි 2 ක් එන ගමන් | New (28 Dec) |
+| Search by number | නම්බර් එකෙන් හොයන්න | New (28 Dec) |
+| Still needed: photo of the receipt | තව ඕනේ: රිසිට් එකේ ෆොටෝ එක | New (28 Dec): beside the grey button |
+| Change / Add name | වෙනස් කරන්න / නම දාන්න | New (28 Dec) |
 | Which delivery arrived? / How many litres arrived? | ආවේ කුමන ඩිලිවරි එකද? / ලීටර් කීයක් ආවද? | New (28 Dec) |
-| Check the receipt / More from the receipt | රිසිට් එක හරිද බලන්න / රිසිට් එකේ අනිත් විස්තර | New (28 Dec) |
+| More from the receipt | රිසිට් එකේ අනිත් විස්තර | New (28 Dec) |
 
 ## Things that stay in English on purpose
 
-- Printed slips and the slip preview in Past slips (the thermal printer has no Sinhala font; the office reads English).
+- Printed slips and the slip preview on the saved screen (the thermal printer has no Sinhala font; the office reads English).
 - Plate numbers, store codes, slip numbers, names, station names and fuel types, which come from the server.
 - Messages the server sends back on a refused setup code or slip (these come from the server and are in English).
 - The admin app.

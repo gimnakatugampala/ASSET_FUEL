@@ -29,7 +29,6 @@ import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.ui.Actions
 import lk.assetengineering.fuel_comsumption_tracker.ui.BigChoice
 import lk.assetengineering.fuel_comsumption_tracker.ui.Hint
-import lk.assetengineering.fuel_comsumption_tracker.ui.LocalFit
 import lk.assetengineering.fuel_comsumption_tracker.ui.Banner
 import lk.assetengineering.fuel_comsumption_tracker.ui.Card
 import lk.assetengineering.fuel_comsumption_tracker.ui.Field
@@ -147,7 +146,7 @@ private fun CaptureParts(tablet: Tablet, actions: Actions, state: ReceiptState, 
         }
         val photo = state.photo
         if (photo != null) PhotoBox(photo, label, take)
-        else BigChoice("camera", label, Modifier.fillMaxWidth().height(if (LocalFit.current.compact) 220.dp else 300.dp),
+        else BigChoice("camera", label, Modifier.fillMaxWidth().height(160.dp),
             color = AF.Green, ink = Color.White, onClick = take)
         when {
             state.usedOn.isNotEmpty() -> Banner(stringResource(R.string.receipt_photo_used, state.usedOn), Tone.Bad)

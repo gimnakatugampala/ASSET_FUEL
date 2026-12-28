@@ -45,11 +45,9 @@ fun jobTitleRes(title: String): Int? = when (title) {
 
 sealed interface Route {
     data object Home : Route
-    /** Every job that is not Give or Add: outside fuel, stock check, past slips and so on. */
+    /** The jobs done once in a while: sending fuel, barrels, pump meter. */
     data object More : Route
     data class Choose(val job: Job) : Route
-    /** The list behind "Choose": vehicles and machines, or the sites that take fuel in barrels. */
-    data class Pick(val job: Job, val sites: Boolean) : Route
     data class Found(val job: Job, val asset: Asset) : Route
     data class Litres(val target: Target, val method: String) : Route
     data class Confirm(val target: Target, val method: String, val litresMl: Long, val reading: String, val note: String,

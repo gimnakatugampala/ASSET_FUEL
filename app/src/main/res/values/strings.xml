@@ -12,6 +12,13 @@
     <string name="back">Back</string>
     <string name="home">Home</string>
     <string name="cancel">Cancel</string>
+    <string name="need_delivery">which delivery</string>
+    <string name="need_store">store</string>
+    <string name="need_station">station</string>
+    <string name="need_note_photo">photo of the delivery note</string>
+    <string name="need_photo">photo of the receipt</string>
+    <string name="still_needed">Still needed: %1$s</string>
+    <string name="change">Change</string>
     <string name="done">Done</string>
     <string name="save">Save</string>
     <string name="saved_short">Saved.</string>
@@ -19,7 +26,6 @@
     <string name="btn_continue">Continue</string>
     <string name="other_size">Other</string>
     <string name="add_note">Add a note</string>
-    <string name="next">Next</string>
     <string name="checking">Checking…</string>
     <string name="loading">Loading…</string>
     <string name="next_sign">Next: sign</string>
@@ -123,7 +129,7 @@
     <string name="home_give_sub">To a vehicle, machine or site</string>
     <string name="home_add">Add fuel</string>
     <string name="home_add_sub">A bowser or barrels arrived</string>
-    <string name="home_more_sub">Outside fuel, check stock, past slips</string>
+    <string name="home_more_sub">Send fuel, barrels, pump meter</string>
     <string name="home_more">Other work</string>
     <string name="home_stock">Recorded stock</string>
     <string name="home_refused_sub">Show your supervisor</string>
@@ -132,10 +138,6 @@
     <plurals name="home_coming">
         <item quantity="one">%1$d delivery on the way</item>
         <item quantity="other">%1$d deliveries on the way</item>
-    </plurals>
-    <plurals name="home_todo">
-        <item quantity="one">%1$d thing to do</item>
-        <item quantity="other">%1$d things to do</item>
     </plurals>
     <plurals name="home_refused">
         <item quantity="one">The office did not accept %1$d slip</item>
@@ -154,13 +156,10 @@
     <string name="choose_title_outside">Which vehicle or machine?</string>
     <string name="give_context_tank">Give fuel · from %1$s</string>
     <string name="choose_scan">Scan QR label</string>
-    <string name="choose_use_numbers">Use the number pad</string>
-    <string name="choose_use_letters">Type letters instead</string>
-    <string name="choose_type_number">Type the numbers on the plate</string>
-    <string name="choose_site">Barrels for a site</string>
-    <string name="choose_list_sub">No label, or it does not scan</string>
-    <string name="choose_list">Choose from the list</string>
-    <string name="choose_search">Search plate or machine ID (numbers are enough)</string>
+    <string name="choose_search">Search by number</string>
+    <string name="choose_tab_vehicles">Vehicles</string>
+    <string name="choose_tab_machines">Machines</string>
+    <string name="choose_tab_sites">Sites</string>
     <string name="choose_nothing">Nothing found. Not listed? Ask your supervisor to add it in the admin app.</string>
     <string name="scan_tank_chosen">Tank %1$s chosen. Now scan the vehicle or machine.</string>
     <string name="scan_barrel_label">That is a barrel label (%1$s). To give fuel into barrels, choose the site from the list.</string>
@@ -175,11 +174,9 @@
 
     <!-- Litres -->
     <string name="litres_title">How many litres?</string>
-    <string name="litres_add_hours">Add machine hours and work place</string>
-    <string name="litres_add_km">Add km and work place</string>
     <string name="litres_over_limit">More than %1$s for %2$s. Check the litres before saving.</string>
     <string name="litres_over_stock">More than the recorded stock (%1$s). Check the litres.</string>
-    <string name="litres_work_site">Working at: %1$s</string>
+    <string name="litres_work_site">Work site</string>
     <string name="litres_note_barrels">Note, e.g. how many barrels (optional)</string>
 
     <!-- Lines on the sign screen -->
@@ -202,8 +199,8 @@
 
     <!-- Sign -->
     <string name="sign_here">Sign here with your finger</string>
+    <string name="sign_title">Sign the slip</string>
     <string name="sign_add_name">Add name</string>
-    <string name="sign_who">%1$s: sign here</string>
     <string name="sign_supervisor_too">Supervisor signs too</string>
     <string name="sign_save_print">Save and print</string>
     <string name="sign_not_saved">The slip was not saved. Try again. (%1$s)</string>
@@ -273,7 +270,6 @@
     <string name="receipt_number">Receipt number</string>
     <string name="amount_paid">Amount paid (Rs)</string>
     <string name="receipt_date">Receipt date and time</string>
-    <string name="step_check_receipt">Check the receipt</string>
     <string name="receipt_more">More from the receipt</string>
     <string name="receipt_duplicate_outside">Receipt %1$s is already saved (%2$s, %3$s). Nothing was added.</string>
     <string name="receipt_duplicate_purchase">Receipt %1$s is already saved (%2$s). Nothing was added. Open it from Past slips.</string>
@@ -301,7 +297,6 @@
     <string name="purchase_litres_paid">Litres paid for</string>
     <string name="step_how_many_barrels">How many barrels?</string>
     <string name="purchase_barrel_count">Number of barrels</string>
-    <string name="purchase_barrel_size">Barrel size</string>
     <string name="purchase_barrel_size_other">Barrel size in litres (if other)</string>
     <string name="purchase_seal_first">First seal number</string>
     <string name="purchase_seal_last">Last seal number</string>
@@ -338,7 +333,6 @@
     <string name="transfer_job">Send fuel</string>
     <string name="transfer_which_store">Which store is the fuel going to?</string>
     <string name="transfer_add_barrels">Add number of barrels</string>
-    <string name="transfer_to">Send to</string>
     <string name="transfer_no_store">No other store is set up. Ask your supervisor.</string>
     <string name="transfer_litres">Litres sent</string>
     <string name="transfer_sign_heading">Send to %1$s</string>

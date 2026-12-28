@@ -1,7 +1,6 @@
 package lk.assetengineering.fuel_comsumption_tracker.ui.screens
 
 import android.graphics.BitmapFactory
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,9 +33,8 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.theme.Gap
 private val CERTIFIER_TITLES = listOf("Supervisor", "Site engineer", "Manager")
 
 /**
- * The last step before a slip is saved, like the sign-off boxes of the paper Goods Issued Note. One person signs at a time,
- * so it is always clear whose turn it is: the driver (or whoever collects or delivers), then the storekeeper, and a
- * supervisor when one is asked for.
+ * The last step before a slip is saved, like the sign-off boxes of the paper Goods Issued Note:
+ * the driver (or whoever collects or delivers) signs, the storekeeper signs, and a supervisor can sign too.
  */
 @Composable
 fun SignScreen(
@@ -51,7 +49,6 @@ fun SignScreen(
     val firstTitle = remember(assetId) {
         if ("Operator" in party.titles && assetId?.let { tablet.db.assetById(it) }?.isMachine == true) "Operator" else party.titles.first()
     }
-    var step by rememberSaveable { mutableIntStateOf(0) }
     var name by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf(firstTitle) }
     var withBoss by rememberSaveable { mutableStateOf(false) }
@@ -60,16 +57,8 @@ fun SignScreen(
     var saving by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf("") }
     val names = remember(assetId) { tablet.db.recentSignerNames(assetId) }
-    val last = if (withBoss) 2 else 1
-    val pad = when (step) { 0 -> other; 1 -> mine; else -> boss }
     val shownTitle = { t: String -> jobTitleRes(t)?.let { ctx.getString(it) } ?: t }
-    val who = when (step) {
-        0 -> if (title == party.titles.first()) stringResource(party.short) else shownTitle(title)
-        1 -> tablet.keeper?.name ?: stringResource(R.string.who_storekeeper)
-        else -> stringResource(R.string.who_supervisor)
-    }
-    val back: () -> Unit = { if (step > 0) step-- else nav.back() }
-    BackHandler(enabled = step > 0) { step-- }
+    val who = if (title == party.titles.first()) stringResource(party.short) else shownTitle(title)
 
     val save = {
         saving = true
@@ -87,44 +76,76 @@ fun SignScreen(
         }
     }
 
-    Screen(stringResource(R.string.sign_who, who), onBack = back, onHome = { nav.home() },
-        context = if (step == 1) keeperRole else context, footer = {
-            if (step < last) GoldButton(stringResource(R.string.next), enabled = !pad.isEmpty) { step++ }
-            else GoldButton(stringResource(R.string.sign_save_print), icon = "print",
-                enabled = !saving && !other.isEmpty && !mine.isEmpty && (!withBoss || !boss.isEmpty), onClick = save)
-        }) {
-        ScrollBody(maxWidth = 960.dp) {
+    val signed = !other.isEmpty && !mine.isEmpty && (!withBoss || !boss.isEmpty)
+    Screen(stringResource(R.string.sign_title), onBack = { nav.back() }, onHome = { nav.home() }, context = context, footer = {
+        if (!signed) StillNeeded(if (other.isEmpty) who else if (mine.isEmpty) stringResource(R.string.who_storekeeper) else stringResource(R.string.who_supervisor))
+        GoldButton(stringResource(R.string.sign_save_print), icon = "print", enabled = !saving && signed, modifier = Modifier.weight(1.6f), onClick = save)
+    }) {
+        val first: @Composable (Modifier) -> Unit = { m ->
+            SignBox(who, other, m) {
+                Field(stringResource(R.string.sign_name), name, { name = it.take(60) })
+                Choices(names, name, { it }) { name = it }
+                Choices(party.titles, title, shownTitle) { title = it }
+            }
+        }
+        val second: @Composable (Modifier) -> Unit = { m ->
+            SignBox(listOfNotNull(stringResource(R.string.who_storekeeper), tablet.keeper?.name).joinToString(" · "), mine, m)
+        }
+        val third: @Composable () -> Unit = {
+            if (withBoss) SignBox(stringResource(R.string.who_supervisor), boss) {
+                Field(stringResource(R.string.sign_name), bossName, { bossName = it.take(60) })
+                Choices(CERTIFIER_TITLES, bossTitle, shownTitle) { bossTitle = it }
+            }
+        }
+        if (LocalFit.current.let { it.wide && !it.compact }) Panes(leftWeight = 1f, rightWeight = 1.7f, left = {
+            Card(Modifier.fillMaxWidth()) {
+                Text(heading, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
+                Text(Fuel.litresWithUnit(litresMl), fontSize = 60.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
+                for (line in details) Text(line, fontSize = 17.sp, lineHeight = 24.sp, color = AF.Muted)
+            }
+            SwitchRow(stringResource(R.string.sign_supervisor_too), withBoss) { withBoss = it }
+            if (problem.isNotEmpty()) Banner(problem, Tone.Bad)
+        }, right = {
+            first(Modifier); second(Modifier); third()
+        }) else ScrollBody(maxWidth = 1200.dp) {
+            // Portrait, or an 8-inch tablet held sideways: what is signed for in one line, so the boxes fit under it.
             if (problem.isNotEmpty()) Banner(problem, Tone.Bad)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(Fuel.litresWithUnit(litresMl), fontSize = 52.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
+                Text(Fuel.litresWithUnit(litresMl), fontSize = 44.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
                 Column(Modifier.weight(1f).padding(start = Gap.l)) {
-                    Text(heading, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
-                    if (details.isNotEmpty()) Text(details.joinToString(" · "), fontSize = 17.sp, lineHeight = 24.sp, color = AF.Muted)
+                    Text(heading, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
+                    if (details.isNotEmpty()) Text(details.joinToString(" · "), fontSize = 16.sp, lineHeight = 22.sp, color = AF.Muted)
                 }
             }
-            key(step) {
-                SignaturePad(pad, Modifier.fillMaxWidth().height(if (LocalFit.current.compact) 170.dp else 300.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(Gap.m), verticalAlignment = Alignment.Top) {
-                    PlainButton(stringResource(R.string.sign_clear), enabled = !pad.isEmpty, icon = "del", modifier = Modifier.weight(1f)) { pad.clear() }
-                    Column(Modifier.weight(1.6f), verticalArrangement = Arrangement.spacedBy(Gap.s)) {
-                        when (step) {
-                            0 -> Extra(stringResource(R.string.sign_add_name)) {
-                                Field(stringResource(R.string.sign_name), name, { name = it.take(60) })
-                                Choices(names, name, { it }) { name = it }
-                                Choices(party.titles, title, shownTitle) { title = it }
-                            }
-                            1 -> SwitchRow(stringResource(R.string.sign_supervisor_too), withBoss) { withBoss = it }
-                            else -> Extra(stringResource(R.string.sign_add_name)) {
-                                Field(stringResource(R.string.sign_name), bossName, { bossName = it.take(60) })
-                                Choices(CERTIFIER_TITLES, bossTitle, shownTitle) { bossTitle = it }
-                            }
-                        }
-                    }
-                }
-            }
+            if (LocalFit.current.wide) Row(horizontalArrangement = Arrangement.spacedBy(Gap.m)) {
+                first(Modifier.weight(1f)); second(Modifier.weight(1f))
+            } else { first(Modifier); second(Modifier) }
+            third()
+            SwitchRow(stringResource(R.string.sign_supervisor_too), withBoss) { withBoss = it }
         }
     }
 }
+
+/** One box to sign in. [extra] (name and job title) opens with "Add name". */
+@Composable
+private fun SignBox(label: String, state: SignatureState, modifier: Modifier = Modifier, extra: (@Composable ColumnScope.() -> Unit)? = null) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Card(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, fontSize = 20.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (extra != null && !open) BoxLink(stringResource(R.string.sign_add_name)) { open = true }
+            if (!state.isEmpty) BoxLink(stringResource(R.string.sign_clear)) { state.clear() }
+        }
+        if (extra != null && open) Column(verticalArrangement = Arrangement.spacedBy(Gap.s), content = extra)
+        SignaturePad(state, Modifier.fillMaxWidth().height(if (LocalFit.current.compact) 150.dp else 180.dp))
+    }
+}
+
+@Composable
+private fun BoxLink(text: String, onClick: () -> Unit) = Box(
+    Modifier.heightIn(min = 48.dp).clip(Rounded).clickable(role = Role.Button, onClick = onClick).padding(horizontal = Gap.m),
+    contentAlignment = Alignment.Center,
+) { Text(text, fontSize = 18.sp, color = AF.Green, fontWeight = FontWeight.SemiBold) }
 
 /** Tap-to-pick pills, so names and job titles need little typing. [show] gives the words on the pill. */
 @Composable

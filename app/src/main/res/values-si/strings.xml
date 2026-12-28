@@ -13,6 +13,13 @@
     <string name="back">ආපසු</string>
     <string name="home">මුල් පිටුව</string>
     <string name="cancel">අවලංගු කරන්න</string>
+    <string name="need_delivery">ආපු ඩිලිවරි එක</string>
+    <string name="need_store">ගබඩාව</string>
+    <string name="need_station">ෂෙඩ් එක</string>
+    <string name="need_note_photo">ඩිලිවරි නෝට් එකේ ෆොටෝ එක</string>
+    <string name="need_photo">රිසිට් එකේ ෆොටෝ එක</string>
+    <string name="still_needed">තව ඕනේ: %1$s</string>
+    <string name="change">වෙනස් කරන්න</string>
     <string name="done">හරි</string>
     <string name="save">සේව් කරන්න</string>
     <string name="saved_short">සේව් කළා.</string>
@@ -20,7 +27,6 @@
     <string name="btn_continue">ඉදිරියට</string>
     <string name="other_size">වෙන එකක්</string>
     <string name="add_note">සටහනක් දාන්න</string>
-    <string name="next">ඊළඟට</string>
     <string name="checking">බලමින්…</string>
     <string name="loading">මඳක් ඉන්න…</string>
     <string name="next_sign">ඊළඟට: අත්සන</string>
@@ -124,7 +130,7 @@
     <string name="home_give_sub">වාහනයකට, යන්ත්‍රයකට හෝ සයිට් එකකට</string>
     <string name="home_add">ඉන්ධන භාරගන්න</string>
     <string name="home_add_sub">බවුසරයක් හෝ බැරල් ආවා</string>
-    <string name="home_more_sub">ෂෙඩ් ඉන්ධන, ස්ටොක් මනින්න, කලින් ස්ලිප්</string>
+    <string name="home_more_sub">ඉන්ධන යවන්න, බැරල්, පොම්ප මීටරය</string>
     <string name="home_more">වෙනත් වැඩ</string>
     <string name="home_stock">පොතේ ස්ටොක්</string>
     <string name="home_refused_sub">සුපවයිසර්ට පෙන්වන්න</string>
@@ -133,10 +139,6 @@
     <plurals name="home_coming">
         <item quantity="one">ඩිලිවරි %1$d ක් එන ගමන්</item>
         <item quantity="other">ඩිලිවරි %1$d ක් එන ගමන්</item>
-    </plurals>
-    <plurals name="home_todo">
-        <item quantity="one">කරන්න වැඩ %1$d ක් තියෙනවා</item>
-        <item quantity="other">කරන්න වැඩ %1$d ක් තියෙනවා</item>
     </plurals>
     <plurals name="home_refused">
         <item quantity="one">ඔෆිස් එක ස්ලිප් %1$d ක් පිළිගත්තේ නැහැ</item>
@@ -155,13 +157,10 @@
     <string name="choose_title_outside">කුමන වාහනයද, යන්ත්‍රයද?</string>
     <string name="give_context_tank">ඉන්ධන දෙන්න · %1$s ටැංකියෙන්</string>
     <string name="choose_scan">QR ලේබලය ස්කෑන් කරන්න</string>
-    <string name="choose_use_numbers">ඉලක්කම් ගහන්න</string>
-    <string name="choose_use_letters">අකුරු ගහන්න</string>
-    <string name="choose_type_number">නම්බර් ප්ලේට් එකේ ඉලක්කම් ගහන්න</string>
-    <string name="choose_site">සයිට් එකකට බැරල්</string>
-    <string name="choose_list_sub">ලේබලයක් නැත්නම්, ස්කෑන් වෙන්නේ නැත්නම්</string>
-    <string name="choose_list">ලැයිස්තුවෙන් තෝරන්න</string>
-    <string name="choose_search">නම්බර් ප්ලේට් හෝ යන්ත්‍ර අංකය හොයන්න (ඉලක්කම් විතරක් ගැහුවත් ඇති)</string>
+    <string name="choose_search">නම්බර් එකෙන් හොයන්න</string>
+    <string name="choose_tab_vehicles">වාහන</string>
+    <string name="choose_tab_machines">යන්ත්‍ර</string>
+    <string name="choose_tab_sites">සයිට්</string>
     <string name="choose_nothing">කිසිවක් හමු වුණේ නැහැ. ලැයිස්තුවේ නැද්ද? ඇඩ්මින් ඇප් එකට එකතු කරන්න කියලා සුපවයිසර්ට කියන්න.</string>
     <string name="scan_tank_chosen">%1$s ටැංකිය තෝරා ගත්තා. දැන් වාහනය හෝ යන්ත්‍රය ස්කෑන් කරන්න.</string>
     <string name="scan_barrel_label">ඒක බැරල් ලේබලයක් (%1$s). බැරල් වලට ඉන්ධන දෙන්න නම්, ලැයිස්තුවෙන් සයිට් එක තෝරන්න.</string>
@@ -176,11 +175,9 @@
 
     <!-- Litres -->
     <string name="litres_title">ලීටර් කීයද?</string>
-    <string name="litres_add_hours">යන්ත්‍ර පැය සහ වැඩ කරන තැන දාන්න</string>
-    <string name="litres_add_km">කි.මී. ගණන සහ වැඩ කරන තැන දාන්න</string>
     <string name="litres_over_limit">%2$s ට %1$s ට වඩා වැඩියි. සේව් කරන්න කලින් ලීටර් ගණන බලන්න.</string>
     <string name="litres_over_stock">පොතේ ස්ටොක් එකට (%1$s) වඩා වැඩියි. ලීටර් ගණන බලන්න.</string>
-    <string name="litres_work_site">වැඩ කරන තැන: %1$s</string>
+    <string name="litres_work_site">වැඩ කරන තැන</string>
     <string name="litres_note_barrels">සටහන, උදා: බැරල් කීයද (අවශ්‍ය නම්)</string>
 
     <!-- Lines on the sign screen -->
@@ -203,8 +200,8 @@
 
     <!-- Sign -->
     <string name="sign_here">මෙතන ඇඟිල්ලෙන් අත්සන් කරන්න</string>
+    <string name="sign_title">ස්ලිප් එකට අත්සන් කරන්න</string>
     <string name="sign_add_name">නම දාන්න</string>
-    <string name="sign_who">%1$s: මෙතන අත්සන් කරන්න</string>
     <string name="sign_supervisor_too">සුපවයිසරුත් අත්සන් කරනවා</string>
     <string name="sign_save_print">සේව් කරලා ප්‍රින්ට් කරන්න</string>
     <string name="sign_not_saved">ස්ලිප් එක සේව් වුණේ නැහැ. ආයෙත් උත්සාහ කරන්න. (%1$s)</string>
@@ -274,7 +271,6 @@
     <string name="receipt_number">රිසිට් අංකය</string>
     <string name="amount_paid">ගෙවූ මුදල (රු.)</string>
     <string name="receipt_date">රිසිට් එකේ දිනය සහ වේලාව</string>
-    <string name="step_check_receipt">රිසිට් එක හරිද බලන්න</string>
     <string name="receipt_more">රිසිට් එකේ අනිත් විස්තර</string>
     <string name="receipt_duplicate_outside">රිසිට් %1$s දැනටමත් සේව් කරලා (%2$s, %3$s). කිසිවක් එකතු කළේ නැහැ.</string>
     <string name="receipt_duplicate_purchase">රිසිට් %1$s දැනටමත් සේව් කරලා (%2$s). කිසිවක් එකතු කළේ නැහැ. කලින් ස්ලිප් වලින් බලන්න.</string>
@@ -302,7 +298,6 @@
     <string name="purchase_litres_paid">ගෙවූ ලීටර්</string>
     <string name="step_how_many_barrels">බැරල් කීයද?</string>
     <string name="purchase_barrel_count">බැරල් ගණන</string>
-    <string name="purchase_barrel_size">බැරලයේ ප්‍රමාණය</string>
     <string name="purchase_barrel_size_other">බැරලයේ ලීටර් ප්‍රමාණය (වෙනත් නම්)</string>
     <string name="purchase_seal_first">පළමු සීල් අංකය</string>
     <string name="purchase_seal_last">අන්තිම සීල් අංකය</string>
@@ -339,7 +334,6 @@
     <string name="transfer_job">ඉන්ධන යවන්න</string>
     <string name="transfer_which_store">ඉන්ධන යන්නේ කුමන ගබඩාවටද?</string>
     <string name="transfer_add_barrels">බැරල් ගණන දාන්න</string>
-    <string name="transfer_to">යවන්නේ කොහෙටද?</string>
     <string name="transfer_no_store">වෙන ගබඩාවක් සකසලා නැහැ. සුපවයිසර්ගෙන් අහන්න.</string>
     <string name="transfer_litres">යවන ලීටර්</string>
     <string name="transfer_sign_heading">%1$s ට යවන්න</string>

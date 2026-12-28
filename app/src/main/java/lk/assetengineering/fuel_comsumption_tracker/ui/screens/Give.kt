@@ -26,6 +26,7 @@ import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
 import lk.assetengineering.fuel_comsumption_tracker.data.Asset
 import lk.assetengineering.fuel_comsumption_tracker.data.Tablet
 import lk.assetengineering.fuel_comsumption_tracker.ui.*
+import lk.assetengineering.fuel_comsumption_tracker.print.SlipPrinter
 import lk.assetengineering.fuel_comsumption_tracker.ui.Target
 import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AF
 import lk.assetengineering.fuel_comsumption_tracker.ui.theme.Gap
@@ -58,107 +59,47 @@ private fun scanned(ctx: Context, tablet: Tablet, nav: Nav, job: Job, contents: 
     return null
 }
 
-/**
- * How to find the vehicle: scan its label (the big button), or the list. Giving into barrels for a site is the third choice.
- */
+/** Scan the label on the left, or find the vehicle, machine or site in the list on the right. The ones that got fuel lately come first. */
 @Composable
 fun ChooseScreen(tablet: Tablet, nav: Nav, actions: Actions, job: Job) {
     val ctx = LocalContext.current
-    var problem by remember { mutableStateOf<Pair<String, Tone>?>(null) }
-    val hasSites = remember(tablet.version) { job == Job.Give && tablet.db.sites().isNotEmpty() }
-
-    Screen(stringResource(if (job == Job.Give) R.string.choose_title_give else R.string.choose_title_outside),
-        onBack = { nav.back() }, onHome = { nav.home() },
-        context = if (job == Job.Give) giveContext(tablet) else jobName(job)) {
-        val scan: @Composable (Modifier) -> Unit = { m ->
-            BigChoice("qr", stringResource(R.string.choose_scan), m, color = AF.Green, ink = Color.White) {
-                problem = null; actions.scanQr { problem = scanned(ctx, tablet, nav, job, it) }
-            }
-        }
-        val list: @Composable (Modifier) -> Unit = { m ->
-            BigChoice("list", stringResource(R.string.choose_list), m, sub = stringResource(R.string.choose_list_sub)) {
-                nav.go(Route.Pick(job, sites = false))
-            }
-        }
-        val site: @Composable (Modifier) -> Unit = { m ->
-            BigChoice("barrel", stringResource(R.string.choose_site), m) { nav.go(Route.Pick(job, sites = true)) }
-        }
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
-            problem?.let { (text, tone) -> Banner(text, tone) }
-            if (LocalFit.current.wide) {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gap.m)) {
-                    scan(Modifier.weight(1.35f).fillMaxHeight())
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
-                        list(Modifier.fillMaxWidth().weight(1f))
-                        if (hasSites) site(Modifier.fillMaxWidth().weight(1f))
-                    }
-                }
-            } else {
-                scan(Modifier.fillMaxWidth().weight(1.35f))
-                list(Modifier.fillMaxWidth().weight(1f))
-                if (hasSites) site(Modifier.fillMaxWidth().weight(1f))
-            }
-        }
-    }
-}
-
-/**
- * The list. Vehicles and machines are found by the numbers on the plate, typed on a big number pad;
- * the ones that got fuel from this tablet lately come first, so often nothing has to be typed.
- */
-@Composable
-fun PickScreen(tablet: Tablet, nav: Nav, job: Job, sites: Boolean) {
-    if (sites) { PickSiteScreen(tablet, nav); return }
     val v = tablet.version
     val assets = remember(v) {
         val recent = tablet.db.movements(200).mapNotNull { it.assetId }.distinct().withIndex().associate { (i, id) -> id to i }
         tablet.db.assets().sortedBy { recent[it.id] ?: Int.MAX_VALUE }
     }
+    val sites = remember(v) { if (job == Job.Give) tablet.db.sites() else emptyList() }
     var search by rememberSaveable { mutableStateOf("") }
-    var letters by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf("vehicle") }
+    var problem by remember { mutableStateOf<Pair<String, Tone>?>(null) }
     val key = Fuel.plateKey(search)
-    val shown = assets.filter { a -> key.isEmpty() || Fuel.plateKey(a.plate).contains(key) || a.plateDigits.contains(key) }
+    // Typing a number looks through everything, whichever tab is open.
+    val shown = assets.filter { a ->
+        if (key.isEmpty()) a.isMachine == (tab == "machine") && tab != "site"
+        else Fuel.plateKey(a.plate).contains(key) || a.plateDigits.contains(key)
+    }
+    val shownSites = sites.filter { if (key.isEmpty()) tab == "site" else Fuel.plateKey(it.code + it.name).contains(key) }
 
-    Screen(stringResource(R.string.choose_title_outside), onBack = { nav.back() }, onHome = { nav.home() },
+    Screen(stringResource(if (job == Job.Give) R.string.choose_title_give else R.string.choose_title_outside),
+        onBack = { nav.back() }, onHome = { nav.home() },
         context = if (job == Job.Give) giveContext(tablet) else jobName(job)) {
-        ListPanes(leftWeight = 0.9f, rightWeight = 1.2f, left = {
-            if (letters) {
-                Field(stringResource(R.string.choose_search), search, { search = it.take(20) })
-            } else {
-                SectionTitle(stringResource(R.string.choose_type_number))
-                NumberBox(search)
-                Keypad({ k -> search = if (k == "<") search.dropLast(1) else (search + k).take(8) }, decimal = false,
-                    modifier = Modifier.fillMaxWidth(), keyHeight = if (LocalFit.current.compact) 54.dp else 76.dp)
+        ListPanes(leftWeight = 0.85f, rightWeight = 1.3f, left = {
+            ScanTile(stringResource(R.string.choose_scan)) {
+                problem = null; actions.scanQr { problem = scanned(ctx, tablet, nav, job, it) }
             }
-            PlainButton(stringResource(if (letters) R.string.choose_use_numbers else R.string.choose_use_letters)) { letters = !letters; search = "" }
-        }, header = {}) {
-            items(shown, key = { it.id }) { a ->
-                AssetRow(a, onClick = { next(nav, job, a, if (search.isNotEmpty()) "digits" else "list") })
-            }
-            if (shown.isEmpty()) item { Hint(stringResource(R.string.choose_nothing)) }
-        }
-    }
-}
-
-/** The numbers typed so far, big enough to compare with the plate. */
-@Composable
-private fun NumberBox(text: String) {
-    Row(Modifier.fillMaxWidth().height(72.dp).clip(Rounded).background(AF.GreenDeep).padding(horizontal = Gap.xl),
-        verticalAlignment = Alignment.CenterVertically) {
-        AfIcon("search", Color.White.copy(alpha = 0.7f), 28.dp)
-        Text(text, fontSize = 40.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, modifier = Modifier.padding(start = Gap.l))
-    }
-}
-
-@Composable
-private fun PickSiteScreen(tablet: Tablet, nav: Nav) {
-    val sites = remember(tablet.version) { tablet.db.sites() }
-    Screen(stringResource(R.string.barrel_which_site), onBack = { nav.back() }, onHome = { nav.home() }, context = giveContext(tablet)) {
-        ListBody {
-            items(sites, key = { it.code }) { s ->
+            problem?.let { (text, tone) -> Banner(text, tone) }
+        }, header = {
+            Field(stringResource(R.string.choose_search), search, { search = it.take(20) })
+            if (key.isEmpty()) Segmented(listOfNotNull("vehicle" to stringResource(R.string.choose_tab_vehicles),
+                "machine" to stringResource(R.string.choose_tab_machines),
+                if (sites.isNotEmpty()) "site" to stringResource(R.string.choose_tab_sites) else null), tab) { tab = it }
+        }) {
+            items(shown, key = { it.id }) { a -> AssetRow(a, onClick = { next(nav, job, a, if (search.isNotEmpty()) "digits" else "list") }) }
+            items(shownSites, key = { "site-" + it.code }) { s ->
                 ListRow("site", s.name.ifBlank { s.code }, if (s.name.isBlank()) "" else s.code,
                     onClick = { nav.go(Route.Litres(Target.ToSite(s), "list")) })
             }
+            if (shown.isEmpty() && shownSites.isEmpty()) item { Hint(stringResource(R.string.choose_nothing)) }
         }
     }
 }
@@ -244,16 +185,12 @@ fun LitresScreen(tablet: Tablet, nav: Nav, target: Target, method: String) {
         }, keypad = {
             Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
         }, rest = {
-            if (asset == null) Extra(stringResource(R.string.add_note)) {
-                Field(stringResource(R.string.litres_note_barrels), note, { note = it.take(100) })
-            } else Extra(stringResource(if (asset.isMachine) R.string.litres_add_hours else R.string.litres_add_km)) {
+            if (asset == null) Field(stringResource(R.string.litres_note_barrels), note, { note = it.take(100) })
+            else Row(horizontalArrangement = Arrangement.spacedBy(Gap.m), verticalAlignment = Alignment.Bottom) {
                 Field(stringResource(if (asset.isMachine) R.string.reading_hours else R.string.reading_km),
-                    reading, { reading = digits(it, 10) }, numeric = true)
-                if (sites.isNotEmpty()) Box {
-                    val chosen = workSite?.let { c -> sites.firstOrNull { it.code == c }?.let { "${it.code} ${it.name}" } ?: c }
-                    PlainButton(stringResource(R.string.litres_work_site, chosen ?: stringResource(R.string.not_given)), icon = "site") {
-                        siteMenu = true
-                    }
+                    reading, { reading = digits(it, 10) }, Modifier.weight(1f), numeric = true)
+                if (sites.isNotEmpty()) Box(Modifier.weight(1f)) {
+                    PlainButton(workSite ?: stringResource(R.string.litres_work_site), icon = "site") { siteMenu = true }
                     DropdownMenu(expanded = siteMenu, onDismissRequest = { siteMenu = false }) {
                         DropdownMenuItem(text = { Text(stringResource(R.string.not_given), fontSize = 18.sp) }, onClick = { workSite = null; siteMenu = false })
                         for (s in sites) DropdownMenuItem(text = { Text("${s.code} · ${s.name}", fontSize = 18.sp) },
@@ -299,6 +236,7 @@ fun ConfirmScreen(tablet: Tablet, nav: Nav, r: Route.Confirm, sync: () -> Unit) 
 fun SavedScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) {
     val v = tablet.version
     val m = remember(v, movementId) { tablet.db.movement(movementId) } ?: return
+    val store = tablet.tankOf(m) ?: return
     var printedOnce by rememberSaveable(movementId) { mutableStateOf(false) }
     var printing by remember { mutableStateOf(false) }
     var printError by remember { mutableStateOf<String?>(null) }
@@ -325,14 +263,15 @@ fun SavedScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) 
         }
         GoldButton(stringResource(R.string.done), modifier = Modifier.weight(1f)) { nav.home() }
     }) {
-        ScrollBody(maxWidth = 760.dp) {
-            Column(Modifier.fillMaxWidth().padding(vertical = Gap.l), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Gap.s)) {
-                Box(Modifier.size(112.dp).clip(CircleShape).background(AF.Green), contentAlignment = Alignment.Center) {
-                    AfIcon("check", Color.White, 72.dp)
+        Panes(leftWeight = 1f, rightWeight = 1f, left = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(72.dp).clip(CircleShape).background(AF.Green), contentAlignment = Alignment.Center) {
+                    AfIcon("check", Color.White, 46.dp)
                 }
-                Text(what, fontSize = 34.sp, lineHeight = 44.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink, textAlign = TextAlign.Center)
-                Text(stringResource(R.string.saved_slip_no, m.slipNo), fontSize = 20.sp, color = AF.Muted)
+                Column(Modifier.padding(start = Gap.l)) {
+                    Text(what, fontSize = 28.sp, lineHeight = 37.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
+                    Text(stringResource(R.string.saved_slip_no, m.slipNo), fontSize = 18.sp, color = AF.Muted)
+                }
             }
             // Only what the storekeeper has to know: a failed print, a shortfall, or that the slip waits for the internet.
             printError?.let { Banner(stringResource(R.string.saved_print_failed, it), Tone.Bad) }
@@ -343,11 +282,13 @@ fun SavedScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: String) 
                 "transfer" -> Banner(stringResource(R.string.saved_transfer_hint), Tone.Ok)
             }
             if (m.pending != 0 && tablet.sync.lastError.isNotEmpty()) Banner(stringResource(R.string.saved_on_tablet), Tone.Warn)
+        }, right = {
+            SlipPreview(m.title, SlipPrinter.lines(m, store).take(5), Fuel.litresWithUnit(m.litresMl), Modifier.fillMaxWidth())
             PlainButton(stringResource(when {
                 printing -> R.string.printing
                 printError != null -> R.string.print_try_again
                 else -> R.string.reprint
             }), enabled = !printing, icon = "print") { doPrint(printError == null) }
-        }
+        })
     }
 }

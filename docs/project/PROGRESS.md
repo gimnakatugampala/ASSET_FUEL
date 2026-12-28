@@ -3,8 +3,9 @@
 Newest first. Branch: `claude/project-thread-kg8j22` (tablet UI and Sinhala: `claude/project-thread-momb3q`).
 
 ## 2026-12-28
-- Storekeeper app made simpler (user asked). Home fits on one screen with two big buttons and "Other work". Give fuel is scan, check the plate, litres, driver signs, storekeeper signs, saved. Vehicles without a label are found on a big number pad, with the ones that got fuel lately first. Add fuel, Outside fuel, Fuel for barrels and Send fuel ask one step at a time (photo, receipt, litres...). Check stock and the pump meter ask for a note only when needed.
-- Things waiting for the storekeeper (refused slips, meter reading, photo asked for) show as one line on Home, only when there are any.
+- Storekeeper app: the old look, made lighter (user's choice after seeing a step-by-step version). Shorter words, bigger buttons, less on each screen; see DECISIONS and the rules in DESIGN.
+- The bottom bar says what is still needed while the gold button is grey.
+- Fits an 8-inch tablet both ways up. A signature keeps every finger position on a slow tablet (before, the end of a stroke could be lost).
 - New Sinhala words are listed in SINHALA_WORDING.md for checking.
 - APK version 2.3 (code 6).
 
@@ -65,10 +66,6 @@ Newest first. Branch: `claude/project-thread-kg8j22` (tablet UI and Sinhala: `cl
 - Copied the newer code from the PC into the branch (commit "Bring in latest Asset Fuel code from the local PC copy").
 - Moved the old server to `server/legacy/`.
 - In progress: new server in `server/assetfuel/` (config, database, tables, security, ledger rules, alert rules done; API, BC read link, email, labels, Excel next).
-
-## 2026-12-28 (first test of 2.3 on the emulator)
-- Builds on the PC, 20 unit tests pass, Give fuel works from start to a slip on the server, no crash.
-- Fixed after it: number pad, Clear and Add buttons fit an 8-inch tablet both ways up; the seal answers are one under the other so Sinhala is not cut; a signature keeps every finger position on a slow tablet.
 
 ## Next
 1. Try it on a Galaxy Tab A (2019) with the server and a printer; tune receipt reading with real station receipts.

@@ -3,7 +3,9 @@ package lk.assetengineering.fuel_comsumption_tracker.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -15,7 +17,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,60 +28,78 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AF
 import lk.assetengineering.fuel_comsumption_tracker.ui.theme.Gap
 
 /**
- * Home answers one question: is fuel going out or coming in? Everything else is behind "Other work".
- * It fits on the screen without scrolling. A line for the storekeeper's attention shows only when there is something to do.
+ * Home: Give fuel and Add fuel on the left, the tank and its stock on the right with anything that is waiting under it,
+ * then the other jobs. Jobs done once in a while are behind "Other work", so the list stays short.
  */
 @Composable
 fun HomeScreen(tablet: Tablet, nav: Nav, actions: Actions) {
     @Suppress("UNUSED_VARIABLE") val v = tablet.version // read again after every change
     val store = tablet.store ?: return
-    val todo = todoList(tablet)
     val coming = remember(tablet.version) { tablet.tanks.sumOf { tablet.db.inTransit(it.id).size } }
 
     Screen(store.locationName.ifEmpty { store.locationCode }, context = tablet.keeper?.name ?: "", actions = {
+        HeaderButton("settings", stringResource(R.string.settings_title)) { nav.go(Route.Settings) }
         HeaderPill("logout", stringResource(R.string.home_sign_out)) { tablet.signOut() }
     }) {
-        // LocalFit is set inside Screen, so the direction is read there.
-        HomeBody(tablet, nav, actions, todo, coming)
-    }
-}
-
-@Composable
-private fun HomeBody(tablet: Tablet, nav: Nav, actions: Actions, todo: List<Todo>, coming: Int) {
-    val fit = LocalFit.current
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
-        if (tablet.manyTanks) TankPicker(tablet, actions, scan = false) else StockLine(tablet)
         val give: @Composable (Modifier) -> Unit = { m ->
-            BigChoice("fuel", stringResource(R.string.home_give), m, sub = stringResource(R.string.home_give_sub),
+            BigChoice("give", stringResource(R.string.home_give), m, sub = stringResource(R.string.home_give_sub),
                 color = AF.Green, ink = Color.White) { nav.go(Route.Choose(Job.Give)) }
         }
         val add: @Composable (Modifier) -> Unit = { m ->
-            BigChoice("receive", stringResource(R.string.home_add), m, color = AF.Peach, ink = AF.PeachInk,
-                sub = if (coming > 0) pluralStringResource(R.plurals.home_coming, coming, coming) else stringResource(R.string.home_add_sub)) { nav.go(Route.Receive) }
+            BigChoice("add", stringResource(R.string.home_add), m, color = AF.Peach, ink = AF.PeachInk,
+                sub = if (coming > 0) pluralStringResource(R.plurals.home_coming, coming, coming) else stringResource(R.string.home_add_sub)) {
+                nav.go(Route.Receive)
+            }
         }
-        if (fit.wide) Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(Gap.m)) {
-            give(Modifier.weight(1.35f).fillMaxHeight()); add(Modifier.weight(1f).fillMaxHeight())
-        } else {
-            give(Modifier.fillMaxWidth().weight(1.35f)); add(Modifier.fillMaxWidth().weight(1f))
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val tileRow = if (maxHeight < 900.dp) 250.dp else 300.dp
+            if (LocalFit.current.wide) {
+                val tile = ((maxHeight - Gap.m) / 2).coerceAtLeast(150.dp)
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Gap.xl)) {
+                    Column(Modifier.weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+                        give(Modifier.fillMaxWidth().height(tile))
+                        add(Modifier.fillMaxWidth().height(tile))
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight().moreBelowScroll(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+                        Side(tablet, nav, actions)
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize().moreBelowScroll(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+                    Row(Modifier.height(tileRow), horizontalArrangement = Arrangement.spacedBy(Gap.m)) {
+                        give(Modifier.weight(1f).fillMaxHeight())
+                        add(Modifier.weight(1f).fillMaxHeight())
+                    }
+                    Side(tablet, nav, actions)
+                }
+            }
         }
-        if (tablet.sync.lastError.isNotEmpty() && tablet.sync.waiting > 0) Banner(stringResource(R.string.home_offline), Tone.Warn)
-        when (todo.size) {
-            0 -> Unit
-            1 -> TodoRow(todo[0], nav)
-            else -> AttentionRow("warn", pluralStringResource(R.plurals.home_todo, todo.size, todo.size), "", todo.maxOf { it.tone }) { nav.go(Route.More) }
-        }
-        ListRow("more", stringResource(R.string.home_more), stringResource(R.string.home_more_sub), onClick = { nav.go(Route.More) })
     }
 }
 
-/** Recorded stock in one line, at a location with one tank. With more tanks the tank buttons show it. */
 @Composable
-private fun StockLine(tablet: Tablet) {
-    val stock = tablet.stockMl()
-    Row(Modifier.fillMaxWidth().padding(horizontal = Gap.xs), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.home_stock), fontSize = 20.sp, color = AF.Muted, modifier = Modifier.weight(1f))
-        Text(Fuel.litresWithUnit(stock), fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = if (stock < 0) AF.RedInk else AF.Green)
+private fun Modifier.moreBelowScroll(): Modifier {
+    val state = rememberScrollState()
+    return moreBelow { state.canScrollForward }.verticalScroll(state)
+}
+
+/** The tank and its stock, things waiting for the storekeeper, and the other jobs. */
+@Composable
+private fun Side(tablet: Tablet, nav: Nav, actions: Actions) {
+    // With several tanks each tank button shows its own stock, so the stock card is only for a location with one.
+    if (tablet.manyTanks) TankPicker(tablet, actions, scan = false) else Card(Modifier.fillMaxWidth()) {
+        val stock = tablet.stockMl()
+        Text(stringResource(R.string.home_stock), fontSize = 17.sp, color = AF.Muted)
+        Text(Fuel.litresWithUnit(stock), fontSize = 52.sp, fontWeight = FontWeight.SemiBold, color = if (stock < 0) AF.RedInk else AF.Green)
     }
+    for (t in todoList(tablet)) TodoRow(t, nav)
+    if (tablet.sync.lastError.isNotEmpty() && tablet.sync.waiting > 0) Banner(stringResource(R.string.home_offline), Tone.Warn)
+    ListRow("station", stringResource(R.string.home_outside), onClick = { nav.go(Route.OutsideChoice) })
+    ListRow("dip", stringResource(R.string.home_count), onClick = { nav.go(Route.Count) })
+    ListRow("receipt", stringResource(R.string.home_slips), onClick = { nav.go(Route.Slips) })
+    ListRow("more", stringResource(R.string.home_more), stringResource(R.string.home_more_sub), onClick = { nav.go(Route.More) })
+    UploadLine(tablet)
 }
 
 /** Something waiting for the storekeeper, with the screen that settles it. */
@@ -123,44 +142,19 @@ private fun AttentionRow(icon: String, title: String, sub: String, tone: Tone, o
     }
 }
 
-/** The jobs done once in a while, as picture buttons. */
+/** The jobs done once in a while. */
 @Composable
 fun MoreScreen(tablet: Tablet, nav: Nav) {
     @Suppress("UNUSED_VARIABLE") val v = tablet.version
     val meters = tablet.meterTanks()
-    val jobs = listOfNotNull(
-        Triple("station", stringResource(R.string.home_outside), Route.OutsideChoice),
-        Triple("dip", stringResource(R.string.home_count), Route.Count),
-        Triple("receipt", stringResource(R.string.home_slips), Route.Slips),
-        Triple("send", stringResource(R.string.home_transfer), Route.Transfer),
-        if (tablet.tracksBarrels) Triple("barrel", stringResource(R.string.home_barrels), Route.Barrels) else null,
-        if (meters.isNotEmpty()) Triple("meter", stringResource(R.string.home_meter),
-            Route.Meter((meters.firstOrNull { it.id == tablet.tank?.id } ?: meters.first()).id)) else null,
-        Triple("settings", stringResource(R.string.settings_title), Route.Settings),
-    )
-    val todo = todoList(tablet)
     Screen(stringResource(R.string.home_more), onBack = { nav.back() }, onHome = { nav.home() }) {
-        ScrollBody(maxWidth = 1200.dp) {
-            for (t in todo) TodoRow(t, nav)
-            val columns = if (LocalFit.current.wide) 4 else 2
-            for (row in jobs.chunked(columns)) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Gap.m)) {
-                for ((icon, title, route) in row) JobTile(icon, title, Modifier.weight(1f).fillMaxHeight()) { nav.go(route) }
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-            UploadLine(tablet)
+        ScrollBody(maxWidth = 760.dp) {
+            ListRow("send", stringResource(R.string.home_transfer), onClick = { nav.go(Route.Transfer) })
+            if (tablet.tracksBarrels) ListRow("barrel", stringResource(R.string.home_barrels), onClick = { nav.go(Route.Barrels) })
+            if (meters.isNotEmpty()) ListRow("meter", stringResource(R.string.home_meter), onClick = {
+                nav.go(Route.Meter((meters.firstOrNull { it.id == tablet.tank?.id } ?: meters.first()).id))
+            })
         }
-    }
-}
-
-@Composable
-private fun JobTile(icon: String, title: String, modifier: Modifier, onClick: () -> Unit) = Card(modifier, onClick = onClick) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 140.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
-        Box(Modifier.size(72.dp).clip(CircleShape).background(AF.Mint), contentAlignment = Alignment.Center) {
-            AfIcon(icon, AF.Green, 40.dp)
-        }
-        Text(title, fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink,
-            textAlign = TextAlign.Center, modifier = Modifier.padding(top = Gap.m))
     }
 }
 
