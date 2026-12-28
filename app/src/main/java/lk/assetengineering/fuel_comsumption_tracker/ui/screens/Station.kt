@@ -1,23 +1,14 @@
 package lk.assetengineering.fuel_comsumption_tracker.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
 import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptRead
@@ -47,40 +38,69 @@ private fun rupeesLine(cents: Long?) = cents?.let { "Rs ${Fuel.rupees(it)}" }
 
 @Composable
 fun OutsideChoiceScreen(nav: Nav) {
-    Screen(stringResource(R.string.home_outside), onBack = { nav.back() }, onHome = { nav.home() }) {
-        ScrollBody(maxWidth = 1100.dp) {
-            Heading(stringResource(R.string.outside_choice_heading))
-            val vehicle: @Composable (Modifier) -> Unit = { m ->
-                ChoiceTile("truck", stringResource(R.string.outside_choice_vehicle), stringResource(R.string.outside_choice_vehicle_sub),
-                    AF.Green, Color.White, m) { nav.go(Route.Choose(Job.Outside)) }
+    Screen(stringResource(R.string.outside_choice_heading), onBack = { nav.back() }, onHome = { nav.home() },
+        context = stringResource(R.string.home_outside)) {
+        val vehicle: @Composable (Modifier) -> Unit = { m ->
+            BigChoice("truck", stringResource(R.string.outside_choice_vehicle), m, color = AF.Green, ink = Color.White) {
+                nav.go(Route.Choose(Job.Outside))
             }
-            val barrels: @Composable (Modifier) -> Unit = { m ->
-                ChoiceTile("stock", stringResource(R.string.outside_choice_barrels), stringResource(R.string.outside_choice_barrels_sub),
-                    AF.Peach, AF.PeachInk, m) { nav.go(Route.Purchase) }
-            }
-            if (LocalFit.current.wide) {
-                Row(horizontalArrangement = Arrangement.spacedBy(Gap.xl)) {
-                    vehicle(Modifier.weight(1f).height(300.dp)); barrels(Modifier.weight(1f).height(300.dp))
-                }
-            } else {
-                vehicle(Modifier.fillMaxWidth().height(230.dp)); barrels(Modifier.fillMaxWidth().height(230.dp))
-            }
+        }
+        val barrels: @Composable (Modifier) -> Unit = { m ->
+            BigChoice("barrel", stringResource(R.string.outside_choice_barrels), m, color = AF.Peach, ink = AF.PeachInk) { nav.go(Route.Purchase) }
+        }
+        if (LocalFit.current.wide) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Gap.m)) {
+            vehicle(Modifier.weight(1f).fillMaxHeight()); barrels(Modifier.weight(1f).fillMaxHeight())
+        } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Gap.m)) {
+            vehicle(Modifier.fillMaxWidth().weight(1f)); barrels(Modifier.fillMaxWidth().weight(1f))
         }
     }
 }
 
-@Composable
-private fun ChoiceTile(icon: String, title: String, sub: String, color: Color, ink: Color, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(Rounded).background(color).clickable(role = Role.Button, onClick = onClick).padding(Gap.xl),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.size(76.dp).clip(CircleShape).background(ink.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-            AfIcon(icon, ink, 44.dp)
-        }
-        Spacer(Modifier.height(Gap.m))
-        Text(title, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = TextAlign.Center)
-        Text(sub, fontSize = 17.sp, lineHeight = 23.sp, color = ink.copy(alpha = 0.85f), textAlign = TextAlign.Center)
-    }
+// ---------------------------------------------------------------- Forms asked one step at a time
+
+/**
+ * The steps of a longer job (photo, station, litres...), one on the screen at a time. Back goes to the step before,
+ * and out of the job from the first one. A step that no longer applies falls back to the first.
+ */
+private class Steps(private val names: List<String>, private val at: MutableState<String>, private val leave: () -> Unit) {
+    val now: String get() = if (at.value in names) at.value else names.first()
+    val isFirst get() = now == names.first()
+    val isLast get() = now == names.last()
+    fun go(name: String) { at.value = name }
+    fun next() { names.getOrNull(names.indexOf(now) + 1)?.let { at.value = it } }
+    fun back() { if (isFirst) leave() else at.value = names[names.indexOf(now) - 1] }
 }
+
+@Composable
+private fun rememberSteps(nav: Nav, vararg names: String?): Steps {
+    val list = names.filterNotNull()
+    val at = rememberSaveable { mutableStateOf(list.first()) }
+    val steps = Steps(list, at) { nav.back() }
+    BackHandler(enabled = !steps.isFirst) { steps.back() }
+    return steps
+}
+
+/** The one button of a step: "Next", or "Next: sign" on the last step. */
+@Composable
+private fun StepButton(steps: Steps, enabled: Boolean, onSign: () -> Unit) =
+    GoldButton(stringResource(if (steps.isLast) R.string.next_sign else R.string.next), enabled = enabled) {
+        if (steps.isLast) onSign() else steps.next()
+    }
+
+/** The photo step: a big camera button, then what was read from the photo. */
+@Composable
+private fun PhotoStep(tablet: Tablet, actions: Actions, receipt: ReceiptState, label: String, fill: (ReceiptRead) -> Unit,
+                      extra: @Composable ColumnScope.() -> Unit = {}) = ScrollBody(maxWidth = 760.dp) {
+    ReceiptCapture(tablet, actions, receipt, label, fill)
+    if (receipt.ready) extra()
+}
+
+/** Litres on a big number pad, with what they are for above them. */
+@Composable
+private fun LitresStep(text: String, onText: (String) -> Unit, top: @Composable ColumnScope.() -> Unit = {},
+                       below: @Composable ColumnScope.() -> Unit = {}, rest: @Composable ColumnScope.() -> Unit = {}) =
+    KeypadPanes(top = { top(); LitresPanel(text); below() },
+        keypad = { Keypad({ onText(Fuel.keypad(text, it)) }, modifier = Modifier.fillMaxWidth()) }, rest = rest)
 
 // ---------------------------------------------------------------- Outside station fuel for a vehicle
 
@@ -117,52 +137,69 @@ fun OutsideScreen(tablet: Tablet, nav: Nav, actions: Actions, asset: Asset, meth
         stationOnReceipt(stations, r.text)?.let { stationId = it.id }
     }
 
-    Screen(stringResource(R.string.home_outside), onBack = { nav.back() }, onHome = { nav.home() },
-        context = stringResource(if (asset.isMachine) R.string.outside_for_machine else R.string.outside_for_vehicle), footer = {
-            PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.home() }
-            GoldButton(stringResource(R.string.next_sign), enabled = ready, modifier = Modifier.weight(1.6f)) {
-                val litres = ml!!
-                val at = station!!
-                val photo = receipt.photo
-                val evidence = receipt.evidence(Fuel.parseCents(amount), date, plate)
-                val mismatched = mismatch
-                nav.go(Route.Sign(ctx.getString(R.string.home_outside), ctx.getString(R.string.outside_sign_heading, asset.plate, at.label), litres,
-                    listOfNotNull(ctx.getString(R.string.detail_receipt, receiptNo.trim()), rupeesLine(Fuel.parseCents(amount)),
-                        ctx.getString(R.string.detail_stock_unchanged)),
-                    Party.Driver, asset.id, ctx.getString(R.string.role_entered_by)) { signoff ->
-                    tablet.outside(asset, at, litres, authorisedMl, receiptNo, reading, mismatched, method, photo, signoff, evidence)
-                })
-            }
-        }) {
-        KeypadPanes(top = {
-            AssetRow(asset, sub = stringResource(R.string.tap_to_change), onClick = { nav.back() })
-            ReceiptCapture(tablet, actions, receipt, stringResource(R.string.photo_station_receipt), fill)
-        }, keypad = {
-            SectionTitle(stringResource(R.string.outside_litres_on_receipt))
-            LitresPanel(text)
-            if (ml != null && authorisedMl != null && ml < authorisedMl)
-                Banner(stringResource(R.string.outside_below_slip, Fuel.litresWithUnit(authorisedMl - ml)), Tone.Warn)
-            if (ml != null && receipt.readLitresMl != null && receipt.photoPath != null && ml != receipt.readLitresMl)
-                Banner(stringResource(R.string.receipt_changed_value, Fuel.litresWithUnit(receipt.readLitresMl!!)), Tone.Warn)
-            Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
-            if (!receipt.ready && !receipt.reading) Hint(stringResource(R.string.receipt_needed_hint))
-        }, rest = {
-            StationList(stations, stationId) { stationId = it }
-            Field(stringResource(R.string.receipt_number), receiptNo, { receiptNo = it.take(40) })
-            if (duplicate != null) Banner(stringResource(R.string.receipt_duplicate_outside, receiptNo.trim(), duplicate.slipNo, targetName(duplicate)), Tone.Bad)
-            Field(stringResource(R.string.amount_paid), amount, { amount = digits(it, 12) }, numeric = true)
-            Field(stringResource(R.string.receipt_date), date, { date = it.take(30) }, placeholder = "23/11/2026 09:12")
-            Field(stringResource(R.string.outside_plate_on_receipt), plate, {
-                plate = it.uppercase().take(20)
-                mismatch = plate.isNotBlank() && Fuel.plateKey(plate) != Fuel.plateKey(asset.plate)
-            })
-            Field(stringResource(R.string.outside_authorised), authorised, { authorised = digits(it, 8) }, numeric = true)
-            Field(stringResource(if (asset.isMachine) R.string.reading_hours else R.string.reading_km), reading,
-                { reading = digits(it, 10) }, numeric = true)
-            SwitchRow(stringResource(R.string.outside_plate_differs), mismatch) { mismatch = it }
-            if (plateDiffers) Banner(stringResource(R.string.outside_plate_warning, plate.trim(), asset.plate), Tone.Warn)
-        })
+    val steps = rememberSteps(nav, "photo", "receipt", "litres")
+    val stepReady = when (steps.now) {
+        "photo" -> receipt.ready
+        "receipt" -> station != null && receiptNo.isNotBlank() && duplicate == null
+        else -> ready
     }
+    val title = when (steps.now) {
+        "photo" -> stringResource(R.string.photo_station_receipt)
+        "receipt" -> stringResource(R.string.step_check_receipt)
+        else -> stringResource(R.string.outside_litres_on_receipt)
+    }
+
+    Screen(title, onBack = { steps.back() }, onHome = { nav.home() }, context = "${stringResource(R.string.home_outside)} · ${asset.plate}", footer = {
+        StepButton(steps, stepReady) {
+            val litres = ml!!
+            val at = station!!
+            val photo = receipt.photo
+            val evidence = receipt.evidence(Fuel.parseCents(amount), date, plate)
+            val mismatched = mismatch
+            nav.go(Route.Sign(ctx.getString(R.string.home_outside), ctx.getString(R.string.outside_sign_heading, asset.plate, at.label), litres,
+                listOfNotNull(ctx.getString(R.string.detail_receipt, receiptNo.trim()), rupeesLine(Fuel.parseCents(amount))),
+                Party.Driver, asset.id, ctx.getString(R.string.role_entered_by)) { signoff ->
+                tablet.outside(asset, at, litres, authorisedMl, receiptNo, reading, mismatched, method, photo, signoff, evidence)
+            })
+        }
+    }) {
+        when (steps.now) {
+            "photo" -> PhotoStep(tablet, actions, receipt, stringResource(R.string.photo_station_receipt), fill)
+            "receipt" -> Panes(left = {
+                StationList(stations, stationId) { stationId = it }
+            }, right = {
+                Field(stringResource(R.string.receipt_number), receiptNo, { receiptNo = it.take(40) })
+                if (duplicate != null) Banner(stringResource(R.string.receipt_duplicate_outside, receiptNo.trim(), duplicate.slipNo, targetName(duplicate)), Tone.Bad)
+                if (plateDiffers) Banner(stringResource(R.string.outside_plate_warning, plate.trim(), asset.plate), Tone.Warn)
+                // With no photo the office has only what is typed, so the rest of the receipt is asked for at once.
+                Extra(stringResource(R.string.receipt_more), startOpen = receipt.photoPath == null) {
+                    Field(stringResource(R.string.amount_paid), amount, { amount = digits(it, 12) }, numeric = true)
+                    Field(stringResource(R.string.receipt_date), date, { date = it.take(30) }, placeholder = "23/11/2026 09:12")
+                    Field(stringResource(R.string.outside_plate_on_receipt), plate, {
+                        plate = it.uppercase().take(20)
+                        mismatch = plate.isNotBlank() && Fuel.plateKey(plate) != Fuel.plateKey(asset.plate)
+                    })
+                    Field(stringResource(R.string.outside_authorised), authorised, { authorised = digits(it, 8) }, numeric = true)
+                    Field(stringResource(if (asset.isMachine) R.string.reading_hours else R.string.reading_km), reading,
+                        { reading = digits(it, 10) }, numeric = true)
+                    SwitchRow(stringResource(R.string.outside_plate_differs), mismatch) { mismatch = it }
+                }
+            })
+            else -> LitresStep(text, { text = it }, top = { ForWhat(if (asset.isMachine) "machine" else "truck", asset.plate) }, below = {
+                if (ml != null && authorisedMl != null && ml < authorisedMl)
+                    Banner(stringResource(R.string.outside_below_slip, Fuel.litresWithUnit(authorisedMl - ml)), Tone.Warn)
+                ReadDifferently(ml, receipt)
+            })
+        }
+    }
+}
+
+/** Shown when the litres typed are not the litres the camera read. */
+@Composable
+private fun ReadDifferently(ml: Long?, receipt: ReceiptState) {
+    val read = receipt.readLitresMl
+    if (ml != null && read != null && receipt.photoPath != null && ml != read)
+        Banner(stringResource(R.string.receipt_changed_value, Fuel.litresWithUnit(read)), Tone.Warn)
 }
 
 // ---------------------------------------------------------------- Fuel bought into barrels (in transit)
@@ -202,69 +239,81 @@ fun PurchaseScreen(tablet: Tablet, nav: Nav, actions: Actions) {
         stationOnReceipt(stations, r.text)?.let { stationId = it.id }
     }
 
-    Screen(stringResource(R.string.purchase_title), onBack = { nav.back() }, onHome = { nav.home() },
-        context = stringResource(R.string.purchase_context), footer = {
-            PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.home() }
-            GoldButton(stringResource(R.string.next_sign), enabled = ready, modifier = Modifier.weight(1.6f)) {
-                val litres = ml!!
-                val at = station!!
-                val to = destination!!
-                val photo = receipt.photo
-                val evidence = receipt.evidence(Fuel.parseCents(amount), date)
-                val b = batch!!
-                // The note is saved and printed, so it stays in English.
-                val note = listOfNotNull("For ${to.code}", "${b.count} × ${Fuel.litresWithUnit(b.sizeMl)} barrels",
-                    if (b.sealFrom.isNotBlank()) "seals ${b.sealFrom.trim().uppercase()} to ${b.sealTo.trim().uppercase()}" else null)
-                    .joinToString(" · ")
-                nav.go(Route.Sign(ctx.getString(R.string.purchase_title), ctx.getString(R.string.purchase_sign_heading, at.label, to.code), litres,
-                    listOfNotNull(ctx.getString(R.string.detail_receipt, receiptNo.trim()), rupeesLine(Fuel.parseCents(amount)),
-                        ctx.getString(R.string.detail_barrels, b.count, Fuel.litresWithUnit(b.sizeMl)),
-                        ctx.getString(R.string.detail_in_transit)),
-                    Party.Carrier, null, ctx.getString(R.string.role_bought_by)) { signoff ->
-                    tablet.purchase(at, to, litres, receiptNo, note, photo, signoff, evidence, b)
-                })
-            }
-        }) {
-        KeypadPanes(top = {
-            ReceiptCapture(tablet, actions, receipt, stringResource(R.string.photo_station_receipt), fill)
-        }, keypad = {
-            SectionTitle(stringResource(R.string.purchase_litres_paid))
-            LitresPanel(text)
-            Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
-            if (!receipt.ready && !receipt.reading) Hint(stringResource(R.string.receipt_needed_hint))
-        }, rest = {
-            StationList(stations, stationId) { stationId = it }
-            Field(stringResource(R.string.receipt_number), receiptNo, { receiptNo = it.take(40) })
-            if (duplicate != null) Banner(stringResource(R.string.receipt_duplicate_purchase, receiptNo.trim(), duplicate.slipNo), Tone.Bad)
-            Field(stringResource(R.string.amount_paid), amount, { amount = digits(it, 12) }, numeric = true)
-            Field(stringResource(R.string.receipt_date), date, { date = it.take(30) }, placeholder = "23/11/2026 07:40")
+    val steps = rememberSteps(nav, "photo", "receipt", "litres", "barrels", if (stores.size > 1) "store" else null)
+    val fits = batch == null || ml == null || ml <= batch.capacityMl
+    val stepReady = when (steps.now) {
+        "photo" -> receipt.ready
+        "receipt" -> station != null && receiptNo.isNotBlank() && duplicate == null
+        "litres" -> ml != null && ml > 0
+        "barrels" -> batch != null && (!steps.isLast || ready)
+        else -> ready
+    }
+    val title = when (steps.now) {
+        "photo" -> stringResource(R.string.photo_station_receipt)
+        "receipt" -> stringResource(R.string.step_check_receipt)
+        "litres" -> stringResource(R.string.purchase_litres_paid)
+        "barrels" -> stringResource(R.string.step_how_many_barrels)
+        else -> stringResource(R.string.purchase_which_store)
+    }
 
-            SectionTitle(stringResource(R.string.purchase_barrels_title))
-            Hint(stringResource(R.string.purchase_barrels_hint))
-            Field(stringResource(R.string.purchase_barrel_count), barrels, { v ->
-                barrels = v.filter { c -> c.isDigit() }.take(4)
-                barrels.toIntOrNull()?.let { n -> Fuel.lastSeal(sealFrom, n)?.let { sealTo = it } }
-            }, numeric = true)
-            Text(stringResource(R.string.purchase_barrel_size), fontSize = 16.sp, color = AF.Muted)
-            Segmented(listOf("200" to "200 L", "210" to "210 L"), size) { size = it }
-            Field(stringResource(R.string.purchase_barrel_size_other), size, { size = digits(it, 4) }, numeric = true)
-            Field(stringResource(R.string.purchase_seal_first), sealFrom, { v ->
-                sealFrom = v.take(20)
-                count?.let { n -> Fuel.lastSeal(sealFrom, n)?.let { sealTo = it } }
-            }, placeholder = "50121")
-            Field(stringResource(R.string.purchase_seal_last), sealTo, { sealTo = it.take(20) })
-            if (batch != null && ml != null && ml > batch.capacityMl) Banner(stringResource(R.string.purchase_too_much,
-                Fuel.litresWithUnit(ml), count!!, Fuel.litresWithUnit(sizeMl!!), Fuel.litresWithUnit(batch.capacityMl)), Tone.Bad)
-            if (count != null && sealFrom.isBlank()) Banner(stringResource(R.string.purchase_no_seals), Tone.Warn)
-            if (count != null && seals != null && seals != count) Banner(stringResource(R.string.purchase_seal_mismatch, seals, count), Tone.Warn)
-
-            SectionTitle(stringResource(R.string.purchase_which_store))
-            for (s in stores) ListRow("stock", s.code, s.name, selected = s.id == storeId, onClick = { storeId = s.id }) {}
-            Card(Modifier.fillMaxWidth(), color = AF.Mint) {
-                Text(stringResource(R.string.purchase_transit_title), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
-                Text(stringResource(R.string.purchase_transit_body), fontSize = 15.sp, color = AF.Ink)
+    Screen(title, onBack = { steps.back() }, onHome = { nav.home() }, context = stringResource(R.string.purchase_title), footer = {
+        StepButton(steps, stepReady) {
+            val litres = ml!!
+            val at = station!!
+            val to = destination!!
+            val photo = receipt.photo
+            val evidence = receipt.evidence(Fuel.parseCents(amount), date)
+            val b = batch!!
+            // The note is saved and printed, so it stays in English.
+            val note = listOfNotNull("For ${to.code}", "${b.count} × ${Fuel.litresWithUnit(b.sizeMl)} barrels",
+                if (b.sealFrom.isNotBlank()) "seals ${b.sealFrom.trim().uppercase()} to ${b.sealTo.trim().uppercase()}" else null)
+                .joinToString(" · ")
+            nav.go(Route.Sign(ctx.getString(R.string.purchase_title), ctx.getString(R.string.purchase_sign_heading, at.label, to.code), litres,
+                listOfNotNull(ctx.getString(R.string.detail_receipt, receiptNo.trim()), rupeesLine(Fuel.parseCents(amount)),
+                    ctx.getString(R.string.detail_barrels, b.count, Fuel.litresWithUnit(b.sizeMl))),
+                Party.Carrier, null, ctx.getString(R.string.role_bought_by)) { signoff ->
+                tablet.purchase(at, to, litres, receiptNo, note, photo, signoff, evidence, b)
+            })
+        }
+    }) {
+        when (steps.now) {
+            "photo" -> PhotoStep(tablet, actions, receipt, stringResource(R.string.photo_station_receipt), fill)
+            "receipt" -> Panes(left = {
+                StationList(stations, stationId) { stationId = it }
+            }, right = {
+                Field(stringResource(R.string.receipt_number), receiptNo, { receiptNo = it.take(40) })
+                if (duplicate != null) Banner(stringResource(R.string.receipt_duplicate_purchase, receiptNo.trim(), duplicate.slipNo), Tone.Bad)
+                Extra(stringResource(R.string.receipt_more), startOpen = receipt.photoPath == null) {
+                    Field(stringResource(R.string.amount_paid), amount, { amount = digits(it, 12) }, numeric = true)
+                    Field(stringResource(R.string.receipt_date), date, { date = it.take(30) }, placeholder = "23/11/2026 07:40")
+                }
+            })
+            "litres" -> LitresStep(text, { text = it }, below = { ReadDifferently(ml, receipt) })
+            "barrels" -> Panes(left = {
+                Field(stringResource(R.string.purchase_barrel_count), barrels, { v ->
+                    barrels = v.filter { c -> c.isDigit() }.take(4)
+                    barrels.toIntOrNull()?.let { n -> Fuel.lastSeal(sealFrom, n)?.let { sealTo = it } }
+                }, numeric = true)
+                SectionTitle(stringResource(R.string.purchase_barrel_size))
+                Segmented(listOf("200" to "200 L", "210" to "210 L", "" to stringResource(R.string.other_size)),
+                    if (size == "200" || size == "210") size else "") { size = it }
+                if (size != "200" && size != "210")
+                    Field(stringResource(R.string.purchase_barrel_size_other), size, { size = digits(it, 4) }, numeric = true)
+                if (!fits) Banner(stringResource(R.string.purchase_too_much,
+                    Fuel.litresWithUnit(ml!!), count!!, Fuel.litresWithUnit(sizeMl!!), Fuel.litresWithUnit(batch!!.capacityMl)), Tone.Bad)
+            }, right = {
+                Field(stringResource(R.string.purchase_seal_first), sealFrom, { v ->
+                    sealFrom = v.take(20)
+                    count?.let { n -> Fuel.lastSeal(sealFrom, n)?.let { sealTo = it } }
+                }, placeholder = "50121")
+                Field(stringResource(R.string.purchase_seal_last), sealTo, { sealTo = it.take(20) })
+                if (count != null && sealFrom.isBlank()) Banner(stringResource(R.string.purchase_no_seals), Tone.Warn)
+                if (count != null && seals != null && seals != count) Banner(stringResource(R.string.purchase_seal_mismatch, seals, count), Tone.Warn)
+            })
+            else -> ScrollBody(maxWidth = 760.dp) {
+                for (s in stores) ListRow("fuel", s.code, s.name, selected = s.id == storeId, onClick = { storeId = s.id }) {}
             }
-        })
+        }
     }
 }
 
@@ -306,10 +355,34 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
         r.litresMl?.let { if (expected.isBlank()) expected = keypadText(it) }
     }
 
-    Screen(stringResource(R.string.home_add), onBack = { nav.back() }, onHome = { nav.home() },
-        context = stringResource(R.string.tank_x, store?.code ?: ""), footer = {
-            PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.home() }
-            GoldButton(stringResource(R.string.next_sign), enabled = ready, modifier = Modifier.weight(1.6f)) {
+    val steps = rememberSteps(nav,
+        if (expectedList.isNotEmpty() || orders.isNotEmpty()) "which" else null,
+        if (purchase == null) "note" else null,
+        if (batch != null) "barrels" else null,
+        "litres")
+    val title = when (steps.now) {
+        "which" -> stringResource(R.string.receive_which)
+        "note" -> stringResource(R.string.photo_delivery_note)
+        "barrels" -> stringResource(R.string.receive_check_barrels)
+        else -> stringResource(R.string.receive_count_hint)
+    }
+    val stepReady = when (steps.now) {
+        "note" -> receipt.ready
+        "barrels" -> checked
+        else -> ready
+    }
+    // The steps after the choice depend on what was chosen, so each choice names the step it goes to.
+    val pickPurchase = { p: Movement? ->
+        if (p?.id != purchaseId) { text = ""; arrived = ""; sealsOk = null; sealNote = ""; dipText = emptyMap() }
+        purchaseId = p?.id
+        if (orderId != null) { orderId = null; reference = ""; expected = "" }
+        steps.go(if (p == null) "note" else if (p.isBarrelBatch) "barrels" else "litres")
+    }
+
+    Screen(title, onBack = { steps.back() }, onHome = { nav.home() },
+        context = "${stringResource(R.string.home_add)} · ${stringResource(R.string.tank_x, store?.code ?: "")}",
+        footer = if (steps.now == "which") null else ({
+            StepButton(steps, stepReady) {
                 val litres = ml!!
                 val photo = if (purchase == null) receipt.photo else null
                 val evidence = if (purchase == null) receipt.evidence(null, "") else Evidence.NONE
@@ -321,48 +394,41 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                     listOfNotNull(ref.trim().takeIf { it.isNotEmpty() }?.let { if (arrivedFrom != null) it else ctx.getString(R.string.detail_po, it) },
                         expectedMl?.let { ctx.getString(R.string.detail_expected, Fuel.litresWithUnit(it)) },
                         batch?.let { ctx.getString(if (sealsOk == true) R.string.detail_barrels_arrived_ok else R.string.detail_barrels_arrived_broken,
-                            arrivedCount ?: 0, it.barrelCount ?: 0) },
-                        ctx.getString(R.string.detail_stock_after, Fuel.litresWithUnit(tablet.stockMl(store) + litres))),
+                            arrivedCount ?: 0, it.barrelCount ?: 0) }),
                     if (arrivedFrom != null) Party.Carrier else Party.Delivery, null, ctx.getString(R.string.role_received_by)) { signoff ->
                     tablet.receive(litres, expectedMl, ref, photo, signoff, evidence, arrivedFrom,
                         batch?.let { BarrelArrival(arrivedCount!!, sealsOk!!, sealNote, dips.map { (s, l) -> s to l!! }) })
                 })
             }
-        }) {
-        KeypadPanes(top = {
-            if (expectedList.isNotEmpty()) {
-                SectionTitle(stringResource(R.string.receive_expected))
+        })) {
+        when (steps.now) {
+            "which" -> ScrollBody(maxWidth = 900.dp) {
                 for (p in expectedList) {
-                    ListRow("truck",
-                        if (p.kind == "transfer") stringResource(R.string.receive_from_store, tablet.storeCode(p.storeId), Fuel.litresWithUnit(p.litresMl))
-                        else stringResource(R.string.receive_in_transit, Fuel.litresWithUnit(p.litresMl), p.reference),
-                        listOfNotNull(if (tablet.manyTanks) stringResource(R.string.for_store, tablet.storeCode(p.goingTo)) else null, p.stationName,
-                            Fuel.shortWhen(p.occurredAt), p.slipNo).joinToString(" · "), selected = p.id == purchaseId,
-                        onClick = { purchaseId = if (purchaseId == p.id) null else p.id }) {}
+                    ListRow("truck", Fuel.litresWithUnit(p.litresMl) + " · " +
+                        if (p.kind == "transfer") stringResource(R.string.from_x, tablet.storeCode(p.storeId)) else p.stationName ?: "",
+                        listOfNotNull(if (tablet.manyTanks) stringResource(R.string.for_store, tablet.storeCode(p.goingTo)) else null,
+                            if (p.kind != "transfer" && p.reference.isNotBlank()) stringResource(R.string.detail_receipt, p.reference) else null,
+                            Fuel.shortWhen(p.occurredAt)).joinToString(" · "), onClick = { pickPurchase(p) })
                 }
-                Hint(stringResource(if (purchase == null) R.string.receive_tap_delivery else R.string.receive_count_arrived))
-            }
-            if (purchase == null && orders.isNotEmpty()) {
-                SectionTitle(stringResource(R.string.receive_orders))
                 for (o in orders) {
                     ListRow("receipt", stringResource(R.string.receive_po_line, o.documentNo, Fuel.litresWithUnit(o.outstandingMl)),
                         listOfNotNull(if (tablet.manyTanks) stringResource(R.string.for_store, tablet.storeCode(o.storeId)) else null,
                             o.vendor.takeIf { it.isNotBlank() },
                             o.expectedDate.takeIf { it.isNotBlank() }?.let { stringResource(R.string.receive_expected_on, it) })
-                            .joinToString(" · "), selected = o.id == orderId,
+                            .joinToString(" · "),
                         onClick = {
-                            if (orderId == o.id) {
-                                orderId = null; reference = ""; expected = ""
-                            } else {
-                                orderId = o.id; reference = o.documentNo; expected = keypadText(o.outstandingMl)
-                                o.storeId?.let { id -> if (tablet.tanks.any { it.id == id }) tablet.chooseTank(id) }
-                            }
-                        }) {}
+                            pickPurchase(null)
+                            orderId = o.id; reference = o.documentNo; expected = keypadText(o.outstandingMl)
+                            o.storeId?.let { id -> if (tablet.tanks.any { it.id == id }) tablet.chooseTank(id) }
+                        })
                 }
+                ListRow("add", stringResource(R.string.receive_other), onClick = { pickPurchase(null) })
             }
-            if (purchase == null) TankPicker(tablet, actions, stringResource(R.string.into_tank))
-            if (batch != null) {
-                SectionTitle(stringResource(R.string.receive_check_barrels))
+            "note" -> PhotoStep(tablet, actions, receipt, stringResource(R.string.photo_delivery_note), fill) {
+                Field(stringResource(R.string.receive_reference), reference, { reference = it.take(40) })
+                Field(stringResource(R.string.receive_note_litres), expected, { expected = digits(it, 8) }, numeric = true)
+            }
+            "barrels" -> if (batch != null) Panes(left = {
                 Hint(if (batch.sealFrom.isNotBlank()) stringResource(R.string.receive_batch_left_sealed, batch.barrelCount ?: 0,
                     Fuel.litresWithUnit(batch.barrelSizeMl ?: 0), batch.sealFrom, batch.sealTo)
                 else stringResource(R.string.receive_batch_left_unsealed, batch.barrelCount ?: 0, Fuel.litresWithUnit(batch.barrelSizeMl ?: 0)))
@@ -370,7 +436,7 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                 arrived.toIntOrNull()?.let { n ->
                     if (n < (batch.barrelCount ?: 0)) Banner(stringResource(R.string.receive_barrels_missing, (batch.barrelCount ?: 0) - n), Tone.Bad)
                 }
-                Text(stringResource(R.string.receive_seals_question), fontSize = 17.sp, color = AF.Ink)
+                SectionTitle(stringResource(R.string.receive_seals_question))
                 Row(horizontalArrangement = Arrangement.spacedBy(Gap.s)) {
                     ListRow("check", stringResource(R.string.receive_seals_ok), selected = sealsOk == true, onClick = { sealsOk = true },
                         modifier = Modifier.weight(1f)) {}
@@ -378,29 +444,24 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
                         modifier = Modifier.weight(1f)) {}
                 }
                 if (sealsOk == false) Field(stringResource(R.string.receive_seals_which), sealNote, { sealNote = it.take(200) })
+            }, right = {
                 if (dipSeals.isNotEmpty()) {
-                    Hint(stringResource(R.string.receive_dip_these))
+                    SectionTitle(stringResource(R.string.receive_dip_these))
                     for (seal in dipSeals) Field(stringResource(R.string.receive_dip_field, seal), dipText[seal] ?: "",
                         { v -> dipText = dipText + (seal to digits(v, 4)) }, numeric = true)
                 }
-            }
-            SectionTitle(stringResource(R.string.receive_count_hint))
-            LitresPanel(text)
-            if (ml != null && expectedMl != null && ml < expectedMl) Banner(
-                if (purchase != null) stringResource(R.string.receive_short_transit, Fuel.litresWithUnit(expectedMl - ml))
-                else stringResource(R.string.receive_short_note, Fuel.litresWithUnit(expectedMl - ml)), Tone.Warn)
-        }, keypad = {
-            Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
-            if (purchase != null && batch == null) PlainButton(stringResource(R.string.receive_all, Fuel.litresWithUnit(purchase.litresMl))) {
-                text = keypadText(purchase.litresMl)
-            }
-        }, rest = {
-            if (purchase == null) {
-                ReceiptCapture(tablet, actions, receipt, stringResource(R.string.photo_delivery_note), fill)
-                Field(stringResource(R.string.receive_reference), reference, { reference = it.take(40) })
-                Field(stringResource(R.string.receive_note_litres), expected, { expected = digits(it, 8) }, numeric = true)
-            }
-        })
+            })
+            else -> LitresStep(text, { text = it }, top = {
+                if (purchase == null) TankPicker(tablet, actions, stringResource(R.string.into_tank))
+            }, below = {
+                if (ml != null && expectedMl != null && ml < expectedMl) Banner(
+                    if (purchase != null) stringResource(R.string.receive_short_transit, Fuel.litresWithUnit(expectedMl - ml))
+                    else stringResource(R.string.receive_short_note, Fuel.litresWithUnit(expectedMl - ml)), Tone.Warn)
+                if (purchase != null && batch == null) PlainButton(stringResource(R.string.receive_all, Fuel.litresWithUnit(purchase.litresMl)), icon = "check") {
+                    text = keypadText(purchase.litresMl)
+                }
+            })
+        }
     }
 }
 
@@ -419,38 +480,35 @@ fun TransferScreen(tablet: Tablet, nav: Nav, actions: Actions) {
     val stock = tablet.stockMl()
     val ready = destination != null && ml != null && ml > 0
 
-    Screen(stringResource(R.string.home_transfer), onBack = { nav.back() }, onHome = { nav.home() },
-        context = stringResource(R.string.from_x, from?.code ?: ""), footer = {
-            PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.home() }
-            GoldButton(stringResource(R.string.next_sign), enabled = ready, modifier = Modifier.weight(1.6f)) {
+    val steps = rememberSteps(nav, "store", "litres")
+
+    Screen(stringResource(if (steps.now == "store") R.string.transfer_which_store else R.string.transfer_litres),
+        onBack = { steps.back() }, onHome = { nav.home() },
+        context = "${stringResource(R.string.home_transfer)} · ${stringResource(R.string.from_x, from?.code ?: "")}",
+        footer = if (steps.now == "store") null else ({
+            StepButton(steps, ready) {
                 val litres = ml!!
                 val to = destination!!
                 // Saved and printed, so in English.
                 val note = barrels.takeIf { it.isNotEmpty() }?.let { "$it barrel${if (it == "1") "" else "s"}" } ?: ""
                 nav.go(Route.Sign(ctx.getString(R.string.transfer_job), ctx.getString(R.string.transfer_sign_heading, to.code), litres,
                     listOfNotNull(ctx.getString(R.string.from_x, from?.code ?: ""),
-                        barrels.toIntOrNull()?.let { ctx.resources.getQuantityString(R.plurals.barrels, it, it) },
-                        ctx.getString(R.string.detail_stock_after, Fuel.litresWithUnit(stock - litres))),
+                        barrels.toIntOrNull()?.let { ctx.resources.getQuantityString(R.plurals.barrels, it, it) }),
                     Party.Carrier, null, ctx.getString(R.string.role_sent_by)) { signoff ->
                     tablet.transfer(to, litres, note, signoff)
                 })
             }
-        }) {
-        KeypadPanes(top = {
+        })) {
+        if (steps.now == "store") ScrollBody(maxWidth = 900.dp) {
             TankPicker(tablet, actions, stringResource(R.string.from_tank))
-            SectionTitle(stringResource(R.string.transfer_which_store))
+            if (tablet.manyTanks) SectionTitle(stringResource(R.string.transfer_to))
             if (stores.isEmpty()) Hint(stringResource(R.string.transfer_no_store))
-            for (s in stores) ListRow("stock", s.code, s.name, selected = s.id == storeId, onClick = { storeId = s.id }) {}
-        }, keypad = {
-            SectionTitle(stringResource(R.string.transfer_litres))
-            LitresPanel(text)
+            for (s in stores) ListRow("fuel", s.code, s.name, onClick = { storeId = s.id; steps.next() })
+        } else LitresStep(text, { text = it }, top = { ForWhat("send", destination?.code ?: "") }, below = {
             if (ml != null && ml > stock) Banner(stringResource(R.string.litres_over_stock, Fuel.litresWithUnit(stock)), Tone.Warn)
-            Keypad({ text = Fuel.keypad(text, it) }, modifier = Modifier.fillMaxWidth())
         }, rest = {
-            Field(stringResource(R.string.transfer_barrels), barrels, { barrels = it.filter { c -> c.isDigit() }.take(3) }, numeric = true)
-            Card(Modifier.fillMaxWidth(), color = AF.Mint) {
-                Text(stringResource(R.string.transfer_info_title), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = AF.Green)
-                Text(stringResource(R.string.transfer_info_body), fontSize = 15.sp, color = AF.Ink)
+            Extra(stringResource(R.string.transfer_add_barrels)) {
+                Field(stringResource(R.string.purchase_barrel_count), barrels, { barrels = it.filter { c -> c.isDigit() }.take(3) }, numeric = true)
             }
         })
     }

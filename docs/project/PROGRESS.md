@@ -2,6 +2,12 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22` (tablet UI and Sinhala: `claude/project-thread-momb3q`).
 
+## 2026-12-28
+- Storekeeper app made simpler (user asked). Home fits on one screen with two big buttons and "Other work". Give fuel is scan, check the plate, litres, driver signs, storekeeper signs, saved. Vehicles without a label are found on a big number pad, with the ones that got fuel lately first. Add fuel, Outside fuel, Fuel for barrels and Send fuel ask one step at a time (photo, receipt, litres...). Check stock and the pump meter ask for a note only when needed.
+- Things waiting for the storekeeper (refused slips, meter reading, photo asked for) show as one line on Home, only when there are any.
+- New Sinhala words are listed in SINHALA_WORDING.md for checking.
+- APK version 2.3 (code 6).
+
 ## 2026-12-09 (late night)
 - Tablet app redesigned after the user's demo ("not user-friendly and not premium"): English and Sinhala, both orientations, every screen scrolls, a calmer premium look (see DECISIONS).
 - Language: a සිංහල | English switch on the setup and sign-in screens and in Tablet settings. It changes at once, without a restart, and is kept per tablet. Every tablet text is a string resource (about 430 texts, values/ and values-si/). Words to check with storekeepers: docs/project/SINHALA_WORDING.md.

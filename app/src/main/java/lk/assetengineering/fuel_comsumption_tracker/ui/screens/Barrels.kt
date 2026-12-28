@@ -28,7 +28,7 @@ fun BarrelsScreen(tablet: Tablet, nav: Nav, actions: Actions) {
 
     Screen(stringResource(R.string.home_barrels), onBack = { nav.back() }, onHome = { nav.home() }, context = stringResource(R.string.barrels_context)) {
         ListPanes(left = {
-            ScanTile(stringResource(R.string.barrels_scan), "") {
+            ScanTile(stringResource(R.string.barrels_scan)) {
                 problem = ""
                 actions.scanQr { contents ->
                     val code = Fuel.qrCode(contents) ?: return@scanQr
@@ -42,7 +42,7 @@ fun BarrelsScreen(tablet: Tablet, nav: Nav, actions: Actions) {
             Field(stringResource(R.string.barrels_search), search, { search = it.take(20) })
         }) {
             items(shown, key = { it.id }) { b ->
-                ListRow("stock", b.code, listOfNotNull(barrelStatusName(b.status), b.siteCode?.let { stringResource(R.string.site_x, it) },
+                ListRow("barrel", b.code, listOfNotNull(barrelStatusName(b.status), b.siteCode?.let { stringResource(R.string.site_x, it) },
                     tablet.storeCode(b.storeId)).joinToString(" · "), onClick = { nav.go(Route.Barrel(b.id)) })
             }
             if (shown.isEmpty()) item { Hint(stringResource(R.string.barrels_none)) }
@@ -67,9 +67,7 @@ fun BarrelScreen(tablet: Tablet, nav: Nav, barrelId: String, sync: () -> Unit) {
             if (saved) {
                 GoldButton(stringResource(R.string.done)) { nav.back() }
             } else {
-                PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.back() }
-                GoldButton(stringResource(if (status == "lost") R.string.barrel_send_loss else R.string.save), enabled = ready && b.active,
-                    modifier = Modifier.weight(1.6f)) {
+                GoldButton(stringResource(if (status == "lost") R.string.barrel_send_loss else R.string.save), enabled = ready && b.active) {
                     tablet.setBarrelStatus(b, status!!, if (needsSite) siteCode else null, note)
                     sync()
                     saved = true
@@ -88,7 +86,7 @@ fun BarrelScreen(tablet: Tablet, nav: Nav, barrelId: String, sync: () -> Unit) {
         }, right = {
             SectionTitle(stringResource(R.string.barrel_where))
             for ((value, _) in BarrelStatus.choices) {
-                ListRow(if (value == "lost") "warn" else "stock", barrelStatusName(value),
+                ListRow(if (value == "lost") "warn" else "barrel", barrelStatusName(value),
                     if (value == b.status) stringResource(R.string.barrel_current) else "",
                     selected = status == value, onClick = { if (!saved) status = value })
             }

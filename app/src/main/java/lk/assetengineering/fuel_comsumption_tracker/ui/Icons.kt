@@ -23,7 +23,7 @@ object Icons {
         "give" to "M7 17L17 7M9 7h8v8",
         "add" to "M12 5v14M5 12h14",
         "truck" to "M3 6h11v10H3zM14 9h4l3 4v3h-7M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
-        "machine" to "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2z",
+        "machine" to "M4 17h9a2 2 0 0 1 0 4H4a2 2 0 0 1 0-4zM4 17v-6h5l2 3v3M9 11l3-7 7 4-1 5M15 13h6l-1.5 4h-3z",
         "site" to "M4 21V8l8-5 8 5v13M9 21v-6h6v6",
         "qr" to "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 18h3v3h-3z",
         "receipt" to "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
@@ -40,6 +40,13 @@ object Icons {
         "search" to "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5",
         "fix" to "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
         "del" to "M9 5h11v14H9l-6-7zM12 9l5 6M17 9l-5 6",
+        "receive" to "M12 3v11M7 9.5l5 5 5-5M4 15v5h16v-5",
+        "barrel" to "M6 4h12v16H6zM5 4h14M5 20h14M6 9.5h12M6 14.5h12",
+        "dip" to "M9 2h6v20H9zM9 7h3M9 11h3M9 15h3",
+        "list" to "M9 6h12M9 12h12M9 18h12M4 6h.5M4 12h.5M4 18h.5",
+        "more" to "M7 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM17 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM7 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM17 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+        "meter" to "M4 18a9 9 0 1 1 16 0M12 15l4-5",
+        "send" to "M4 12h15M13 6l6 6-6 6",
         "logout" to "M10 4H5v16h5M14 8l4 4-4 4M18 12H9",
     )
 

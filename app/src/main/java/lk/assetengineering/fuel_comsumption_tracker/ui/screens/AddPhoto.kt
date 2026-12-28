@@ -31,9 +31,7 @@ fun AddPhotoScreen(tablet: Tablet, nav: Nav, actions: Actions, movementId: Strin
             if (saved) {
                 GoldButton(stringResource(R.string.done)) { nav.back() }
             } else {
-                PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.back() }
-                GoldButton(stringResource(R.string.photo_save), enabled = receipt.photoPath != null && !receipt.reading,
-                    modifier = Modifier.weight(1.6f)) {
+                GoldButton(stringResource(R.string.photo_save), enabled = receipt.photoPath != null && !receipt.reading) {
                     tablet.addEvidence(m, receipt.photo!!, receipt.fingerprint, receipt.evidence(null, ""), note)
                     sync()
                     saved = true

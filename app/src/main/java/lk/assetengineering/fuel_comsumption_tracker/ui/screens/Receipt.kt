@@ -3,6 +3,7 @@ package lk.assetengineering.fuel_comsumption_tracker.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -12,6 +13,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,7 +27,9 @@ import lk.assetengineering.fuel_comsumption_tracker.data.Tablet
 import androidx.compose.ui.res.stringResource
 import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.ui.Actions
+import lk.assetengineering.fuel_comsumption_tracker.ui.BigChoice
 import lk.assetengineering.fuel_comsumption_tracker.ui.Hint
+import lk.assetengineering.fuel_comsumption_tracker.ui.LocalFit
 import lk.assetengineering.fuel_comsumption_tracker.ui.Banner
 import lk.assetengineering.fuel_comsumption_tracker.ui.Card
 import lk.assetengineering.fuel_comsumption_tracker.ui.Field
@@ -115,7 +119,7 @@ fun ReceiptCapture(tablet: Tablet, actions: Actions, state: ReceiptState, label:
 private fun CaptureParts(tablet: Tablet, actions: Actions, state: ReceiptState, label: String, onRead: (ReceiptRead) -> Unit) {
     val scope = rememberCoroutineScope()
     run {
-        PhotoBox(state.photo, label) {
+        val take = {
             actions.takePhoto { file ->
                 if (file != null) scope.launch {
                     state.reading = true
@@ -141,6 +145,10 @@ private fun CaptureParts(tablet: Tablet, actions: Actions, state: ReceiptState, 
                 }
             }
         }
+        val photo = state.photo
+        if (photo != null) PhotoBox(photo, label, take)
+        else BigChoice("camera", label, Modifier.fillMaxWidth().height(if (LocalFit.current.compact) 220.dp else 300.dp),
+            color = AF.Green, ink = Color.White, onClick = take)
         when {
             state.usedOn.isNotEmpty() -> Banner(stringResource(R.string.receipt_photo_used, state.usedOn), Tone.Bad)
             state.reading -> Hint(stringResource(R.string.receipt_reading))

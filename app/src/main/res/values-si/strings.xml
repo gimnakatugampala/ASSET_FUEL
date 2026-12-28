@@ -18,12 +18,14 @@
     <string name="saved_short">සේව් කළා.</string>
     <string name="no">නැහැ</string>
     <string name="btn_continue">ඉදිරියට</string>
+    <string name="other_size">වෙන එකක්</string>
+    <string name="add_note">සටහනක් දාන්න</string>
+    <string name="next">ඊළඟට</string>
     <string name="checking">බලමින්…</string>
     <string name="loading">මඳක් ඉන්න…</string>
     <string name="next_sign">ඊළඟට: අත්සන</string>
     <string name="not_given">දීලා නැහැ</string>
     <string name="note_optional">සටහන (අවශ්‍ය නම්)</string>
-    <string name="optional_details">පේනවා නම් ලියන්න (අනිවාර්ය නැහැ)</string>
     <string name="company">සමාගමේ</string>
     <string name="rented">කුලියට</string>
     <string name="kind_vehicle">වාහනය</string>
@@ -36,9 +38,6 @@
     <string name="for_store">%1$s සඳහා</string>
     <string name="from_tank">ඉන්ධන දෙන ටැංකිය</string>
     <string name="into_tank">ඉන්ධන දාන ටැංකිය</string>
-    <string name="tap_to_change">වෙනස් කරන්න මෙතන ඔබන්න</string>
-    <string name="tap_to_change_asset">වාහනය හෝ යන්ත්‍රය වෙනස් කරන්න මෙතන ඔබන්න</string>
-    <string name="tap_to_change_site">%1$s · වෙනස් කරන්න ඔබන්න</string>
     <string name="reading_km">ඔඩෝමීටරය (කි.මී.)</string>
     <string name="reading_hours">යන්ත්‍ර පැය</string>
     <string name="printing">ප්‍රින්ට් වෙමින්…</string>
@@ -122,56 +121,47 @@
     <!-- Home -->
     <string name="home_sign_out">පිට වන්න</string>
     <string name="home_give">ඉන්ධන දෙන්න</string>
-    <string name="home_give_sub">වාහනයේ හෝ යන්ත්‍රයේ QR ලේබලය ස්කෑන් කරන්න, නැත්නම් සයිට් එකක් තෝරන්න</string>
+    <string name="home_give_sub">වාහනයකට, යන්ත්‍රයකට හෝ සයිට් එකකට</string>
     <string name="home_add">ඉන්ධන භාරගන්න</string>
-    <string name="home_add_sub">බවුසරයක් හෝ බැරල් මේ ගබඩාවට ආවා</string>
-    <string name="home_tank_picker">ඉන්ධන දෙන සහ භාරගන්න ටැංකිය</string>
+    <string name="home_add_sub">බවුසරයක් හෝ බැරල් ආවා</string>
+    <string name="home_more_sub">ෂෙඩ් ඉන්ධන, ස්ටොක් මනින්න, කලින් ස්ලිප්</string>
+    <string name="home_more">වෙනත් වැඩ</string>
     <string name="home_stock">පොතේ ස්ටොක්</string>
-    <string name="home_stock_tank">පොතේ ස්ටොක් · %1$s</string>
+    <string name="home_refused_sub">සුපවයිසර්ට පෙන්වන්න</string>
     <string name="home_sync_ok">හැම දෙයක්ම ඔෆිස් එකට ගියා · %1$s</string>
-    <plurals name="home_sync_waiting">
-        <item quantity="one">ස්ලිප් %1$d ක් යවන්න තියෙනවා. ඒක මේ ටැබ් එකේ සේව් වෙලා තියෙනවා.</item>
-        <item quantity="other">ස්ලිප් %1$d ක් යවන්න තියෙනවා. ඒවා මේ ටැබ් එකේ සේව් වෙලා තියෙනවා.</item>
-    </plurals>
-    <string name="home_sync_never">තවම ඔෆිස් එකට සම්බන්ධ වෙලා නැහැ</string>
     <string name="home_photo_needed">ෆොටෝ එකක් ඕනේ · %1$s</string>
-    <string name="home_photo_needed_default">ඇඩ්මින් මේ රිසිට් එකේ ෆොටෝ එකක් ඉල්ලලා.</string>
-    <string name="home_tap_to_add">එකතු කරන්න මෙතන ඔබන්න.</string>
-    <string name="home_in_transit">එන ගමන් · %1$s</string>
-    <plurals name="home_in_transit_sub">
-        <item quantity="one">ඩිලිවරි %1$d ක් තවම ස්ටොක් එකට ඇවිත් නැහැ. ආවම මෙතන ඔබන්න.</item>
-        <item quantity="other">ඩිලිවරි %1$d ක් තවම ස්ටොක් එකට ඇවිත් නැහැ. ආවම මෙතන ඔබන්න.</item>
+    <plurals name="home_coming">
+        <item quantity="one">ඩිලිවරි %1$d ක් එන ගමන්</item>
+        <item quantity="other">ඩිලිවරි %1$d ක් එන ගමන්</item>
+    </plurals>
+    <plurals name="home_todo">
+        <item quantity="one">කරන්න වැඩ %1$d ක් තියෙනවා</item>
+        <item quantity="other">කරන්න වැඩ %1$d ක් තියෙනවා</item>
     </plurals>
     <plurals name="home_refused">
-        <item quantity="one">ස්ලිප් %1$d ක් ඔෆිස් එක පිළිගත්තේ නැහැ. කලින් ස්ලිප් බලලා සුපවයිසර්ට කියන්න.</item>
-        <item quantity="other">ස්ලිප් %1$d ක් ඔෆිස් එක පිළිගත්තේ නැහැ. කලින් ස්ලිප් බලලා සුපවයිසර්ට කියන්න.</item>
+        <item quantity="one">ඔෆිස් එක ස්ලිප් %1$d ක් පිළිගත්තේ නැහැ</item>
+        <item quantity="other">ඔෆිස් එක ස්ලිප් %1$d ක් පිළිගත්තේ නැහැ</item>
     </plurals>
-    <string name="home_offline">ඉන්ටර්නෙට් නැහැ. වැඩ කරගෙන යන්න: ඉන්ටර්නෙට් ආවම ස්ලිප් ඔෆිස් එකට යනවා.</string>
+    <string name="home_offline">ඉන්ටර්නෙට් නැහැ. වැඩ කරගෙන යන්න, කිසිම දෙයක් නැති වෙන්නේ නැහැ.</string>
     <string name="home_outside">ෂෙඩ් එකෙන් ගැහූ ඉන්ධන</string>
-    <string name="home_outside_sub">වාහනයකට, නැත්නම් බැරල් වලට ගත්ත ඉන්ධන</string>
     <string name="home_count">ස්ටොක් මනින්න</string>
-    <string name="home_count_sub">ටැංකිය හෝ බැරල් මැනලා බලන්න</string>
     <string name="home_transfer">වෙන ගබඩාවකට ඉන්ධන යවන්න</string>
-    <string name="home_transfer_sub">බවුසරයක් හෝ බැරල් සයිට් ගබඩාවකට ගෙනියනවා</string>
     <string name="home_barrels">බැරල්</string>
-    <string name="home_barrels_sub">බැරලය කොහෙද තියෙන්නේ කියලා දාන්න ලේබලය ස්කෑන් කරන්න</string>
     <string name="home_meter">පොම්ප මීටර් කියවීම</string>
     <string name="home_slips">කලින් ස්ලිප්</string>
-    <string name="home_slips_sub">නැවත ප්‍රින්ට් කරන්න, නැත්නම් වැරැද්දක් හදන්න ඇඩ්මින්ගෙන් ඉල්ලන්න</string>
 
     <!-- Choose a vehicle or machine -->
     <string name="choose_title_give">කාටද ඉන්ධන දෙන්නේ?</string>
     <string name="choose_title_outside">කුමන වාහනයද, යන්ත්‍රයද?</string>
     <string name="give_context_tank">ඉන්ධන දෙන්න · %1$s ටැංකියෙන්</string>
     <string name="choose_scan">QR ලේබලය ස්කෑන් කරන්න</string>
-    <string name="choose_scan_sub">වාහන සහ යන්ත්‍ර</string>
-    <string name="choose_no_label">ලේබලයක් නැද්ද, ස්කෑන් වෙන්නේ නැද්ද? ලැයිස්තුවෙන් තෝරන්න.</string>
+    <string name="choose_use_numbers">ඉලක්කම් ගහන්න</string>
+    <string name="choose_use_letters">අකුරු ගහන්න</string>
+    <string name="choose_type_number">නම්බර් ප්ලේට් එකේ ඉලක්කම් ගහන්න</string>
+    <string name="choose_site">සයිට් එකකට බැරල්</string>
+    <string name="choose_list_sub">ලේබලයක් නැත්නම්, ස්කෑන් වෙන්නේ නැත්නම්</string>
+    <string name="choose_list">ලැයිස්තුවෙන් තෝරන්න</string>
     <string name="choose_search">නම්බර් ප්ලේට් හෝ යන්ත්‍ර අංකය හොයන්න (ඉලක්කම් විතරක් ගැහුවත් ඇති)</string>
-    <string name="choose_tab_all">සියල්ල</string>
-    <string name="choose_tab_vehicles">වාහන</string>
-    <string name="choose_tab_machines">යන්ත්‍ර</string>
-    <string name="choose_tab_sites">සයිට් (බැරල්)</string>
-    <string name="choose_site_sub">%1$s · ඉන්ධන බැරල් වලට</string>
     <string name="choose_nothing">කිසිවක් හමු වුණේ නැහැ. ලැයිස්තුවේ නැද්ද? ඇඩ්මින් ඇප් එකට එකතු කරන්න කියලා සුපවයිසර්ට කියන්න.</string>
     <string name="scan_tank_chosen">%1$s ටැංකිය තෝරා ගත්තා. දැන් වාහනය හෝ යන්ත්‍රය ස්කෑන් කරන්න.</string>
     <string name="scan_barrel_label">ඒක බැරල් ලේබලයක් (%1$s). බැරල් වලට ඉන්ධන දෙන්න නම්, ලැයිස්තුවෙන් සයිට් එක තෝරන්න.</string>
@@ -180,19 +170,17 @@
 
     <!-- Is this the right one? -->
     <string name="found_title">මේකද හරි එක?</string>
-    <string name="found_in_register">ලේඛනයේ හමු වුණා</string>
-    <string name="found_label">ලේබලය %1$s</string>
     <string name="found_last_fuel">මේ ගබඩාවෙන් අන්තිමට දුන්නේ: %1$s · %2$s</string>
     <string name="found_yes">ඔව්, මේක තමයි</string>
     <string name="found_scan_again">ආයෙත් ස්කෑන් කරන්න</string>
-    <string name="found_list">ලැයිස්තුවෙන් තෝරන්න</string>
 
     <!-- Litres -->
     <string name="litres_title">ලීටර් කීයද?</string>
+    <string name="litres_add_hours">යන්ත්‍ර පැය සහ වැඩ කරන තැන දාන්න</string>
+    <string name="litres_add_km">කි.මී. ගණන සහ වැඩ කරන තැන දාන්න</string>
     <string name="litres_over_limit">%2$s ට %1$s ට වඩා වැඩියි. සේව් කරන්න කලින් ලීටර් ගණන බලන්න.</string>
     <string name="litres_over_stock">පොතේ ස්ටොක් එකට (%1$s) වඩා වැඩියි. ලීටර් ගණන බලන්න.</string>
     <string name="litres_work_site">වැඩ කරන තැන: %1$s</string>
-    <string name="litres_work_site_none">දීලා නැහැ (අනිවාර්ය නැහැ)</string>
     <string name="litres_note_barrels">සටහන, උදා: බැරල් කීයද (අවශ්‍ය නම්)</string>
 
     <!-- Lines on the sign screen -->
@@ -201,10 +189,7 @@
     <string name="detail_from_tank">%1$s ටැංකියෙන්</string>
     <string name="detail_reading">කියවීම %1$s</string>
     <string name="detail_working_at">වැඩ කරන තැන %1$s</string>
-    <string name="detail_stock_after">ඊට පස්සේ ස්ටොක්: %1$s</string>
     <string name="detail_receipt">රිසිට් %1$s</string>
-    <string name="detail_stock_unchanged">ගබඩා ස්ටොක් වෙනස් වෙන්නේ නැහැ.</string>
-    <string name="detail_in_transit">එන ගමන්: තවම ස්ටොක් වෙනස් වෙන්නේ නැහැ</string>
     <string name="detail_barrels">%2$s බැරල් %1$d</string>
     <string name="detail_po">PO / ඩිලිවරි නෝට් %1$s</string>
     <string name="detail_expected">බලාපොරොත්තු වුණේ %1$s</string>
@@ -217,15 +202,12 @@
     <string name="role_sent_by">ගබඩා භාරකරු (යැව්වේ)</string>
 
     <!-- Sign -->
-    <string name="sign_title">ස්ලිප් එකට අත්සන් කරන්න</string>
-    <string name="sign_hint">කඩදාසියේ වගේම, ඇඟිල්ලෙන් අත්සන් කරන්න.</string>
     <string name="sign_here">මෙතන ඇඟිල්ලෙන් අත්සන් කරන්න</string>
+    <string name="sign_add_name">නම දාන්න</string>
+    <string name="sign_who">%1$s: මෙතන අත්සන් කරන්න</string>
     <string name="sign_supervisor_too">සුපවයිසරුත් අත්සන් කරනවා</string>
-    <string name="sign_waiting_for">තවම අත්සන් කරන්න ඕනේ: %1$s</string>
     <string name="sign_save_print">සේව් කරලා ප්‍රින්ට් කරන්න</string>
-    <string name="sign_go_back">ආපසු ගිහින් වෙනස් කරන්න</string>
     <string name="sign_not_saved">ස්ලිප් එක සේව් වුණේ නැහැ. ආයෙත් උත්සාහ කරන්න. (%1$s)</string>
-    <string name="sign_name_optional">නම (අවශ්‍ය නම්)</string>
     <string name="sign_name">නම</string>
     <string name="sign_certified_by">සහතික කළේ</string>
     <string name="sign_clear">මකන්න</string>
@@ -262,25 +244,15 @@
 
     <!-- Saved -->
     <string name="saved_title">සේව් කළා</string>
-    <string name="saved_head_issue">ඉන්ධන දුන්නා</string>
-    <string name="saved_head_receipt">ඉන්ධන භාරගත්තා</string>
-    <string name="saved_head_outside">ෂෙඩ් ඉන්ධන සේව් කළා</string>
-    <string name="saved_head_purchase">මිලදී ගැනීම සේව් කළා</string>
-    <string name="saved_head_transfer">ඉන්ධන යැව්වා</string>
     <string name="saved_what_issue">%2$s ට %1$s දුන්නා</string>
     <string name="saved_what_receipt">ගබඩාවට %1$s එකතු වුණා</string>
     <string name="saved_what_purchase">%2$s වෙත %1$s එන ගමන්</string>
     <string name="saved_what_transfer">%2$s වෙත %1$s යැව්වා</string>
     <string name="saved_what_outside">%3$s දී %2$s ට %1$s</string>
     <string name="saved_slip_no">ස්ලිප් අංකය %1$s</string>
-    <string name="saved_outside_hint_vehicle">වාහනයේ ඉතිහාසයට එකතු කළා. ගබඩා ස්ටොක් වෙනස් වුණේ නැහැ.</string>
-    <string name="saved_outside_hint_machine">යන්ත්‍රයේ ඉතිහාසයට එකතු කළා. ගබඩා ස්ටොක් වෙනස් වුණේ නැහැ.</string>
-    <string name="saved_purchase_hint">සමාගමේ ස්ටොක් එකට ගත්ත ඉන්ධන. ගබඩාව ඉන්ධන භාරගත්තම තමයි ස්ටොක් වැඩි වෙන්නේ.</string>
-    <string name="saved_transfer_hint">ඉන්ධන එන ගමන්. අනිත් ගබඩාව ඒවා ආවම භාරගන්නවා; අඩුවක් තිබුණොත් ඇඩ්මින්ට යනවා.</string>
-    <string name="saved_stock_now">දැන් ස්ටොක්</string>
-    <string name="saved_stock_now_tank">%1$s හි දැන් ස්ටොක්</string>
+    <string name="saved_purchase_hint">ගබඩාව ඉන්ධන භාරගත්තම තමයි ස්ටොක් වැඩි වෙන්නේ.</string>
+    <string name="saved_transfer_hint">ඉන්ධන ආවම අනිත් ගබඩාව ඒක භාරගන්නවා.</string>
     <string name="saved_below_authorised">අවසර දුන් ලීටර් වලට වඩා %1$s අඩුයි. ඇඩ්මින්ට පෙනෙනවා.</string>
-    <string name="saved_uploaded">ඔෆිස් එකට ගියා</string>
     <string name="saved_on_tablet">මේ ටැබ් එකේ සේව් වුණා. ඉන්ටර්නෙට් ආවම ඔෆිස් එකට යනවා.</string>
     <string name="saved_print_failed">ඉන්ධන සේව් වුණා, ඒත් ස්ලිප් එක ප්‍රින්ට් වුණේ නැහැ. %1$s</string>
     <string name="saved_another_give">තව කෙනෙකුට ඉන්ධන දෙන්න</string>
@@ -289,11 +261,7 @@
     <!-- Outside station fuel -->
     <string name="outside_choice_heading">ඉන්ධන දැම්මේ කොහෙටද?</string>
     <string name="outside_choice_vehicle">වාහනයට හෝ යන්ත්‍රයට</string>
-    <string name="outside_choice_vehicle_sub">ෂෙඩ් එකේදී කෙලින්ම වාහනයට හෝ යන්ත්‍රයට ගැහූ ඉන්ධන</string>
     <string name="outside_choice_barrels">බැරල් වලට</string>
-    <string name="outside_choice_barrels_sub">සමාගමේ ස්ටොක් එකට බැරල් වලට ගත්ත ඉන්ධන</string>
-    <string name="outside_for_vehicle">වාහනයකට</string>
-    <string name="outside_for_machine">යන්ත්‍රයකට</string>
     <string name="outside_litres_on_receipt">රිසිට් එකේ ලීටර්</string>
     <string name="outside_below_slip">සමාගම් ස්ලිප් එකට වඩා %1$s අඩුයි. රිසිට් එකේ ලීටර් විතරයි ගණන් ගන්නේ.</string>
     <string name="outside_plate_on_receipt">රිසිට් එකේ නම්බර් ප්ලේට්</string>
@@ -306,17 +274,18 @@
     <string name="receipt_number">රිසිට් අංකය</string>
     <string name="amount_paid">ගෙවූ මුදල (රු.)</string>
     <string name="receipt_date">රිසිට් එකේ දිනය සහ වේලාව</string>
+    <string name="step_check_receipt">රිසිට් එක හරිද බලන්න</string>
+    <string name="receipt_more">රිසිට් එකේ අනිත් විස්තර</string>
     <string name="receipt_duplicate_outside">රිසිට් %1$s දැනටමත් සේව් කරලා (%2$s, %3$s). කිසිවක් එකතු කළේ නැහැ.</string>
     <string name="receipt_duplicate_purchase">රිසිට් %1$s දැනටමත් සේව් කරලා (%2$s). කිසිවක් එකතු කළේ නැහැ. කලින් ස්ලිප් වලින් බලන්න.</string>
     <string name="receipt_changed_value">රිසිට් එකෙන් කියෙව්වේ %1$s. වෙනස් කළ අගයක් ඇඩ්මින්ට යනවා.</string>
-    <string name="receipt_needed_hint">රිසිට් එකේ ෆොටෝ එකක් ගන්න, නැත්නම් ෆොටෝ නැත්තේ ඇයි කියලා ලියන්න.</string>
     <string name="photo_station_receipt">ෂෙඩ් රිසිට් එකේ ෆොටෝ එක</string>
     <string name="photo_delivery_note">ඩිලිවරි නෝට් එකේ ෆොටෝ එක</string>
     <string name="photo_receipt_or_note">රිසිට් එකේ හෝ ඩිලිවරි නෝට් එකේ ෆොටෝ එක</string>
 
     <!-- Receipt photo -->
     <string name="photo_taken">ෆොටෝ එක ගත්තා</string>
-    <string name="photo_retake_hint">ආයෙත් ගන්න ඔබන්න. පළමු ෆොටෝ එක පරීක්ෂාවට තියාගන්නවා.</string>
+    <string name="photo_retake_hint">ආයෙත් ගන්න ඔබන්න.</string>
     <string name="photo_kept_hint">කැමරාව ඇරෙන්න ඔබන්න. ෆොටෝ එක පරීක්ෂාවට තියාගන්නවා.</string>
     <string name="receipt_typed_title">ෆොටෝ නැතුව ටයිප් කළා</string>
     <string name="receipt_typed_body">ඇඩ්මින් මේක පරීක්ෂා කරනවා.</string>
@@ -324,16 +293,14 @@
     <string name="receipt_take_photo_instead">ඒ වෙනුවට ෆොටෝ එකක් ගන්න</string>
     <string name="receipt_photo_used">මේ ෆොටෝ එක දැනටමත් %1$s එකේ තියෙනවා. කිසිවක් එකතු කළේ නැහැ. හරි රිසිට් එකේ ෆොටෝ එකක් ගන්න, නැත්නම් කලින් ස්ලිප් වලින් ඒ ස්ලිප් එක බලන්න.</string>
     <string name="receipt_reading">රිසිට් එක කියවමින්…</string>
-    <string name="receipt_read_ok">රිසිට් එකෙන් කියෙව්වා: %1$s. හැම අගයක්ම කඩදාසිය එක්ක ගලපලා බලන්න.</string>
+    <string name="receipt_read_ok">රිසිට් එකෙන් කියෙව්වා: %1$s</string>
     <string name="receipt_unreadable">රිසිට් එක කියවන්න බැරි වුණා. කඩදාසියේ තියෙන අගයන් ටයිප් කරන්න.</string>
     <string name="receipt_no_photo">ෆොටෝ නැද්ද? ටයිප් කරන්න</string>
 
     <!-- Fuel bought into barrels -->
     <string name="purchase_title">බැරල් වලට ඉන්ධන</string>
-    <string name="purchase_context">සමාගමේ ස්ටොක් එකට ගත්ත</string>
     <string name="purchase_litres_paid">ගෙවූ ලීටර්</string>
-    <string name="purchase_barrels_title">බැරල්</string>
-    <string name="purchase_barrels_hint">එක කණ්ඩායමක් විදිහට ගණන් කරන්න. බැරල් එකින් එක ස්කෑන් කරන්න ඕනේ නැහැ.</string>
+    <string name="step_how_many_barrels">බැරල් කීයද?</string>
     <string name="purchase_barrel_count">බැරල් ගණන</string>
     <string name="purchase_barrel_size">බැරලයේ ප්‍රමාණය</string>
     <string name="purchase_barrel_size_other">බැරලයේ ලීටර් ප්‍රමාණය (වෙනත් නම්)</string>
@@ -343,20 +310,14 @@
     <string name="purchase_no_seals">සීල් අංක නැහැ: බැරල් සීල් නැතුව ආවා කියලා ඇඩ්මින්ට දැනුම් දෙනවා.</string>
     <string name="purchase_seal_mismatch">බැරල් %2$d කට සීල් %1$d යි. සීල් අංක බලන්න.</string>
     <string name="purchase_which_store">මේ ඉන්ධන කුමන ගබඩාවටද?</string>
-    <string name="purchase_transit_title">ගබඩාව භාරගන්නකම් එන ගමන්</string>
-    <string name="purchase_transit_body">බැරල් ඇවිත් ගබඩාව ලීටර් බැලුවම විතරයි ස්ටොක් වැඩි වෙන්නේ. අඩුවක් තිබුණොත් ඇඩ්මින්ට යනවා.</string>
     <string name="purchase_sign_heading">%2$s සඳහා %1$s න් ගත්තා</string>
 
     <!-- Add fuel -->
-    <string name="receive_expected">එන ගමන් ඩිලිවරි</string>
-    <string name="receive_from_store">%1$s සිට · %2$s</string>
-    <string name="receive_in_transit">එන ගමන් · %1$s · රිසිට් %2$s</string>
-    <string name="receive_tap_delivery">ආව ඩිලිවරිය ඔබන්න, නැත්නම් පහළින් වෙන ඩිලිවරියක් දාන්න.</string>
-    <string name="receive_count_arrived">ආව ලීටර් ගණන් කරන්න.</string>
-    <string name="receive_orders">ඔෆිස් එකේ PO</string>
     <string name="receive_po_line">PO %1$s · තව %2$s එන්න තියෙනවා</string>
     <string name="receive_expected_on">%1$s එනවා</string>
     <string name="receive_check_barrels">බැරල් පරීක්ෂා කරන්න</string>
+    <string name="receive_other">වෙන ඩිලිවරියක්</string>
+    <string name="receive_which">ආවේ කුමන ඩිලිවරි එකද?</string>
     <string name="receive_batch_left_sealed">ෂෙඩ් එකෙන් පිටත් වුණේ %2$s බැරල් %1$d, සීල් %3$s සිට %4$s දක්වා.</string>
     <string name="receive_batch_left_unsealed">ෂෙඩ් එකෙන් පිටත් වුණේ %2$s බැරල් %1$d, සීල් නැතුව.</string>
     <string name="receive_barrels_arrived">ආව බැරල් ගණන (ගණන් කරන්න)</string>
@@ -366,7 +327,7 @@
     <string name="receive_seals_which">කැඩිච්ච හෝ නැති සීල් මොනවද?</string>
     <string name="receive_dip_these">මේ බැරල් ඩිප් කරලා, එකින් එකේ ලීටර් ලියන්න:</string>
     <string name="receive_dip_field">සීල් %1$s තියෙන බැරලය (ලීටර්)</string>
-    <string name="receive_count_hint">ටැංකියට හෝ බැරල් වලට ගිය ලීටර්</string>
+    <string name="receive_count_hint">ලීටර් කීයක් ආවද?</string>
     <string name="receive_short_transit">%1$s අඩුයි: ගමනේදී අඩු වුණා කියලා ඇඩ්මින්ට දැනුම් දෙනවා.</string>
     <string name="receive_short_note">ඩිලිවරි නෝට් එකට වඩා %1$s අඩුයි. ඇඩ්මින්ට පෙනෙනවා.</string>
     <string name="receive_all">%1$s ම භාරගත්තා</string>
@@ -377,11 +338,10 @@
     <!-- Send fuel to another store -->
     <string name="transfer_job">ඉන්ධන යවන්න</string>
     <string name="transfer_which_store">ඉන්ධන යන්නේ කුමන ගබඩාවටද?</string>
+    <string name="transfer_add_barrels">බැරල් ගණන දාන්න</string>
+    <string name="transfer_to">යවන්නේ කොහෙටද?</string>
     <string name="transfer_no_store">වෙන ගබඩාවක් සකසලා නැහැ. සුපවයිසර්ගෙන් අහන්න.</string>
     <string name="transfer_litres">යවන ලීටර්</string>
-    <string name="transfer_barrels">බැරල් (අවශ්‍ය නම්)</string>
-    <string name="transfer_info_title">අනිත් ගබඩාව භාරගන්නකම් එන ගමන්</string>
-    <string name="transfer_info_body">මේ ගබඩාවේ ස්ටොක් එකෙන් දැන්ම අඩු වෙනවා. අනිත් ගබඩාව ඉන්ධන භාරගන්නකොට ලීටර් බලනවා; අඩුවක් තිබුණොත් ඇඩ්මින්ට යනවා.</string>
     <string name="transfer_sign_heading">%1$s ට යවන්න</string>
     <plurals name="barrels">
         <item quantity="one">බැරල් %1$d</item>
@@ -390,8 +350,6 @@
 
     <!-- Check stock -->
     <string name="count_which_tank">මනින්නේ කුමන ටැංකියද?</string>
-    <string name="count_recorded">පොතේ</string>
-    <string name="count_measured">මැනපු</string>
     <string name="count_sent_match">යැව්වා. ස්ටොක් එක ගැළපෙනවා.</string>
     <string name="count_sent_diff">යැව්වා. සුපවයිසර් වෙනස බලනවා.</string>
     <string name="count_matches">පොතේ ස්ටොක් එකට ගැළපෙනවා.</string>
@@ -417,8 +375,6 @@
     <string name="slip_no_photo">ෆොටෝ නැතුව ටයිප් කළා: %1$s</string>
     <string name="slip_refused">ඔෆිස් එක මේ ස්ලිප් එක පිළිගත්තේ නැහැ: %1$s. සුපවයිසර්ට කියන්න.</string>
     <string name="slip_print_failed">ස්ලිප් එක ප්‍රින්ට් වුණේ නැහැ. %1$s</string>
-    <string name="slip_fix_title">සේව් කළ ස්ලිප් එකේ වැරැද්දක්ද?</string>
-    <string name="slip_fix_body">සේව් කළ ස්ලිප් වෙනස් කරන්න බැහැ. හේතුවක් එක්ක හදන්න ඉල්ලන්න; ඇඩ්මින් අනුමත කරනවා.</string>
     <string name="slip_fix_button">ලීටර් හදන්න ඇඩ්මින්ගෙන් ඉල්ලන්න</string>
     <string name="slip_add_photo">රිසිට් එකේ ෆොටෝ එකක් එකතු කරන්න</string>
     <string name="slip_add_another_photo">තවත් ෆොටෝ එකක් එකතු කරන්න (%1$d ක් තියෙනවා)</string>
@@ -458,14 +414,11 @@
     <string name="meter_start_of_day">උදේ</string>
     <string name="meter_end_of_day">හවස</string>
     <string name="meter_due">%1$s පොම්ප මීටර් කියවීම · %2$s</string>
-    <string name="meter_due_body">පොම්පයේ මුළු ලීටර් ගණන බලලා ගහන්න. මෙතන ඔබන්න.</string>
     <string name="meter_title">පොම්ප මීටරය</string>
     <string name="meter_reading">මීටර් කියවීම</string>
     <string name="meter_reading_due">%1$s කියවීම</string>
     <string name="meter_hint">%1$s පොම්පයේ පෙන්වන මුළු ලීටර් ගණන, දශමයෙන් පස්සේ ඉලක්කමත් එක්ක ගහන්න.</string>
-    <string name="meter_last">අන්තිම කියවීම</string>
-    <string name="meter_pumped">ඊට පස්සේ ගැහුවේ</string>
-    <string name="meter_on_slips">ස්ලිප් වල</string>
+    <string name="meter_last_line">අන්තිම කියවීම: %1$s · %2$s</string>
     <string name="meter_saved">සේව් කළා. ඇඩ්මින් පොම්පයයි ස්ලිප් එකයි ගලපලා බලනවා.</string>
     <string name="meter_lower">අන්තිම කියවීමට වඩා අඩුයි. පොම්පයේ අංකය බලන්න.</string>
     <string name="meter_differs">පොම්පයයි ස්ලිප් වලයි %1$s වෙනසක් තියෙනවා. අංකය බලන්න. හරි නම් සේව් කරන්න: ඇඩ්මින් බලනවා.</string>

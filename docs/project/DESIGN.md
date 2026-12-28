@@ -12,3 +12,13 @@ Figma file "Asset Fuel – App Screens" (key UvKlMlEdKNnbjiZXeQfLtI). Screenshot
 
 ## Tablet screen list for the pilot
 See SCOPE.md. Every tablet screen has Back on the left of the header and Home on the right.
+
+## Rules for storekeeper screens (2026-12-28)
+The people using the tablet are not used to apps. Where these rules differ from the Figma frames, the rules win.
+1. One question on a screen, and the question is the title ("How many litres?").
+2. One gold button in the footer, always in the same place. No Cancel: Back and Home do that.
+3. Choices are big buttons with a picture and one to three words (`BigChoice`).
+4. Numbers are typed on the big number pad, not the Android keyboard, wherever the number is the main thing.
+5. Anything optional goes behind one "Add ..." button (`Extra`). Never show an empty optional field.
+6. Show a message only when the storekeeper has to know or do something. "All is well" goes on Other work, not Home.
+7. A longer job is a list of steps (`Steps` in Station.kt), and Back always returns to the step before with what was typed.

@@ -4,11 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -16,11 +15,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import lk.assetengineering.fuel_comsumption_tracker.R
 import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
-import lk.assetengineering.fuel_comsumption_tracker.data.StoreInfo
 import lk.assetengineering.fuel_comsumption_tracker.data.Tablet
 import lk.assetengineering.fuel_comsumption_tracker.ui.*
 import lk.assetengineering.fuel_comsumption_tracker.ui.theme.AF
@@ -30,52 +29,47 @@ import lk.assetengineering.fuel_comsumption_tracker.ui.theme.Gap
 fun tankContext(tablet: Tablet): String = if (tablet.manyTanks) tablet.tank?.code ?: "" else ""
 
 /**
- * Which tank fuel goes from or into, at a location with more than one. The storekeeper taps a tank,
- * or scans the QR label on the tank or pump. Shows nothing when there is only one tank.
+ * Which tank fuel goes from or into, at a location with more than one: one button per tank with its recorded stock.
+ * With [scan], a small button beside them reads the QR label on the tank or pump. Shows nothing when there is only one tank.
  */
 @Composable
-fun TankPicker(tablet: Tablet, actions: Actions, title: String = stringResource(R.string.tank_which)) {
+fun TankPicker(tablet: Tablet, actions: Actions, title: String = stringResource(R.string.tank_which), scan: Boolean = true) {
     if (!tablet.manyTanks) return
     @Suppress("UNUSED_VARIABLE") val v = tablet.version
     val ctx = LocalContext.current
     var problem by remember { mutableStateOf("") }
     val current = tablet.tank
-    Card(Modifier.fillMaxWidth()) {
-        Text(title, fontSize = 16.sp, color = AF.Muted)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Gap.s)) {
-            for (t in tablet.tanks) {
-                val on = t.id == current?.id
-                Column(
-                    Modifier.widthIn(min = 140.dp).heightIn(min = 76.dp).clip(Rounded).background(if (on) AF.Green else AF.Cream)
-                        .then(if (on) Modifier else Modifier.border(1.dp, AF.Line, Rounded))
-                        .clickable(role = Role.Tab) { problem = ""; tablet.chooseTank(t.id) }.padding(Gap.m),
-                ) {
-                    Text(t.code, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.White else AF.Ink, maxLines = 1)
-                    Text(Fuel.litresWithUnit(tablet.stockMl(t)), fontSize = 15.sp, color = if (on) Color.White.copy(alpha = 0.85f) else AF.Muted)
-                }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Gap.s)) {
+        Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AF.Ink)
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Gap.s)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Gap.s)) {
+                for (row in tablet.tanks.chunked(3)) Row(horizontalArrangement = Arrangement.spacedBy(Gap.s)) { for (t in row) {
+                    val on = t.id == current?.id
+                    Row(
+                        Modifier.weight(1f).heightIn(min = 76.dp).clip(Rounded).background(if (on) AF.Green else AF.Card)
+                            .border(1.dp, if (on) AF.Green else AF.Line, Rounded)
+                            .clickable(role = Role.Tab) { problem = ""; tablet.chooseTank(t.id) }.padding(horizontal = Gap.m, vertical = Gap.s),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.code, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.White else AF.Ink, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(Fuel.litresWithUnit(tablet.stockMl(t)), fontSize = 19.sp, color = if (on) Color.White else AF.Muted, maxLines = 1)
+                        }
+                        if (on) AfIcon("check", Color.White, 28.dp)
+                    }
+                } }
             }
-        }
-        Spacer(Modifier.height(Gap.xs))
-        PlainButton(stringResource(R.string.tank_scan), icon = "qr") {
-            actions.scanQr { contents ->
-                val code = Fuel.qrCode(contents) ?: return@scanQr
-                val t = tablet.tankFromQr(code)
-                problem = if (t == null) ctx.getString(R.string.tank_not_here, code) else { tablet.chooseTank(t.id); "" }
-            }
+            if (scan) Box(Modifier.width(76.dp).fillMaxHeight().clip(Rounded).background(AF.Card).border(1.dp, AF.Line, Rounded)
+                .clickable(role = Role.Button) {
+                    actions.scanQr { contents ->
+                        val code = Fuel.qrCode(contents) ?: return@scanQr
+                        val t = tablet.tankFromQr(code)
+                        problem = if (t == null) ctx.getString(R.string.tank_not_here, code) else { tablet.chooseTank(t.id); "" }
+                    }
+                }, contentAlignment = Alignment.Center) { AfIcon("qr", AF.Green, 36.dp, description = stringResource(R.string.tank_scan)) }
         }
         if (problem.isNotEmpty()) Banner(problem, Tone.Bad)
-    }
-}
-
-/** A reminder on Home for each tank whose pump meter reading is due. */
-@Composable
-fun MeterDue(tablet: Tablet, onOpen: (StoreInfo) -> Unit) {
-    for (t in tablet.meterTanks()) {
-        val due = tablet.meterDue(t) ?: continue
-        Card(Modifier.fillMaxWidth(), color = AF.Peach, onClick = { onOpen(t) }) {
-            Text(stringResource(R.string.meter_due, meterDueName(due), t.code), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = AF.PeachInk)
-            Text(stringResource(R.string.meter_due_body), fontSize = 15.sp, color = AF.Ink)
-        }
     }
 }
 
@@ -97,37 +91,30 @@ fun MeterScreen(tablet: Tablet, nav: Nav, storeId: String, sync: () -> Unit) {
             if (saved) {
                 GoldButton(stringResource(R.string.done)) { nav.home() }
             } else {
-                PlainButton(stringResource(R.string.cancel), modifier = Modifier.weight(1f)) { nav.back() }
-                GoldButton(stringResource(R.string.meter_save), enabled = reading != null, modifier = Modifier.weight(1.6f)) {
+                GoldButton(stringResource(R.string.meter_save), enabled = reading != null) {
                     tablet.readMeter(t, reading!!, note)
                     sync()
                     saved = true
                 }
             }
         }) {
+        val lower = pumped != null && pumped < 0
+        val differs = pumped != null && slips != null && kotlin.math.abs(pumped - slips) > 5_000
         KeypadPanes(leftWeight = 1.2f, top = {
             Heading(tablet.meterDue(t)?.let { stringResource(R.string.meter_reading_due, meterDueName(it)) } ?: stringResource(R.string.meter_reading))
             Hint(stringResource(R.string.meter_hint, t.code))
             LitresPanel(text)
+            if (last != null) Hint(stringResource(R.string.meter_last_line, Fuel.litresWithUnit(last.readingMl), Fuel.shortWhen(last.occurredAt)))
         }, keypad = {
             Keypad({ if (!saved) text = Fuel.keypad(text, it, maxWhole = 9) }, modifier = Modifier.fillMaxWidth())
         }, rest = {
-            if (last != null) Card(Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.meter_last), fontSize = 15.sp, color = AF.Muted)
-                Text(Fuel.litresWithUnit(last.readingMl), fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-                Text(Fuel.shortWhen(last.occurredAt), fontSize = 15.sp, color = AF.Muted)
-            }
-            if (pumped != null && slips != null) Row(horizontalArrangement = Arrangement.spacedBy(Gap.m)) {
-                Stat(stringResource(R.string.meter_pumped), Fuel.litresWithUnit(pumped), Modifier.weight(1f))
-                Stat(stringResource(R.string.meter_on_slips), Fuel.litresWithUnit(slips), Modifier.weight(1f))
-            }
             when {
                 saved -> Banner(stringResource(R.string.meter_saved), Tone.Ok)
-                pumped != null && pumped < 0 -> Banner(stringResource(R.string.meter_lower), Tone.Bad)
-                pumped != null && slips != null && kotlin.math.abs(pumped - slips) > 5_000 ->
-                    Banner(stringResource(R.string.meter_differs, Fuel.litresWithUnit(kotlin.math.abs(pumped - slips))), Tone.Warn)
+                lower -> Banner(stringResource(R.string.meter_lower), Tone.Bad)
+                differs -> Banner(stringResource(R.string.meter_differs, Fuel.litresWithUnit(kotlin.math.abs(pumped!! - slips!!))), Tone.Warn)
             }
-            if (!saved) Field(stringResource(R.string.meter_note), note, { note = it.take(200) })
+            // A note is asked for only when the number looks odd.
+            if (!saved && (lower || differs)) Field(stringResource(R.string.meter_note), note, { note = it.take(200) })
         })
     }
 }

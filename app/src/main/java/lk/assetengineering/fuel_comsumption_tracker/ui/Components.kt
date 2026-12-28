@@ -41,6 +41,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,7 +97,8 @@ private fun Modifier.scrolling(state: ScrollState) = moreBelow { state.canScroll
 
 /**
  * Every tablet screen: green bar with Back on the left, the title and what the job is, and Home on the right.
- * [footer] holds the screen's main buttons in a bar that never scrolls away: Cancel first, the gold button last.
+ * [footer] holds the screen's main button in a bar that never scrolls away. There is no Cancel: Back goes one step
+ * back and Home leaves the job, the same on every screen.
  */
 @Composable
 fun Screen(
@@ -149,8 +154,8 @@ private fun Header(title: String, onBack: (() -> Unit)?, onHome: (() -> Unit)?, 
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { AfIcon(icon, Color.White, 26.dp) }
         }
         Column(Modifier.weight(1f).padding(start = Gap.s, end = Gap.s)) {
-            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (context.isNotEmpty()) Text(context, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1,
+            Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (context.isNotEmpty()) Text(context, color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Gap.s), verticalAlignment = Alignment.CenterVertically) {
@@ -380,11 +385,57 @@ fun ListRow(icon: String, title: String, sub: String = "", selected: Boolean = f
     }
 }
 
+/** A vehicle or machine in a list. Only rented ones carry a badge, so the list stays quiet. */
 @Composable
-fun AssetRow(asset: Asset, sub: String = "", selected: Boolean = false, onClick: (() -> Unit)? = null) =
-    ListRow(if (asset.isMachine) "machine" else "truck", asset.plate,
-        sub.ifEmpty { listOf(assetKindName(asset.isMachine), asset.assetType, asset.rentalSupplier).filter { it.isNotBlank() }.joinToString(" · ") },
-        selected, onClick) { OwnershipBadge(asset.isRented) }
+fun AssetRow(asset: Asset, onClick: (() -> Unit)? = null) =
+    ListRow(if (asset.isMachine) "machine" else "truck", asset.plate, assetLine(asset), onClick = onClick,
+        right = if (asset.isRented) ({ OwnershipBadge(true) }) else null)
+
+/** "Vehicle · Tipper". */
+@Composable
+fun assetLine(asset: Asset): String = listOf(assetKindName(asset.isMachine), asset.assetType).filter { it.isNotBlank() }.joinToString(" · ")
+
+/** One big choice: a picture, a word or two, and at most one short line. Used wherever the question is "which of these?". */
+@Composable
+fun BigChoice(icon: String, title: String, modifier: Modifier = Modifier, sub: String = "", color: Color = AF.Card, ink: Color = AF.Green,
+              onClick: () -> Unit) {
+    val compact = LocalFit.current.compact
+    val quiet = color == AF.Card
+    BoxWithConstraints(
+        modifier.clip(Rounded).background(color).border(1.dp, if (quiet) AF.Line else color, Rounded)
+            .clickable(role = Role.Button, onClick = onClick).padding(Gap.m),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Little height left (a small tablet with messages showing): picture beside the words, so nothing is cut off.
+        val low = maxHeight < 170.dp
+        val circle = if (low) 56.dp else if (compact) 64.dp else 88.dp
+        val picture: @Composable () -> Unit = {
+            Box(Modifier.size(circle).clip(CircleShape).background(if (quiet) AF.Mint else ink.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center) { AfIcon(icon, ink, circle * 0.56f) }
+        }
+        val words: @Composable (Modifier) -> Unit = { m ->
+            Text(title, fontSize = if (compact) 26.sp else 32.sp, lineHeight = if (compact) 34.sp else 42.sp, fontWeight = FontWeight.SemiBold,
+                color = if (quiet) AF.Ink else ink, textAlign = if (low) TextAlign.Start else TextAlign.Center, modifier = m)
+        }
+        if (low) Row(verticalAlignment = Alignment.CenterVertically) { picture(); words(Modifier.padding(start = Gap.m)) }
+        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            picture(); words(Modifier.padding(top = Gap.m))
+            if (sub.isNotEmpty()) Text(sub, fontSize = 18.sp, lineHeight = 25.sp, color = if (quiet) AF.Muted else ink.copy(alpha = 0.9f),
+                textAlign = TextAlign.Center, modifier = Modifier.padding(top = Gap.xs))
+        }
+    }
+}
+
+/**
+ * Things most slips do not need (km reading, a name, a note). They stay behind one button that says what they are,
+ * so the screen shows only what must be filled in.
+ */
+@Composable
+fun Extra(label: String, startOpen: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable { mutableStateOf(startOpen) }
+    if (open) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Gap.m), content = content)
+    else PlainButton(label, icon = "add") { open = true }
+}
 
 @Composable
 fun assetKindName(machine: Boolean) = stringResource(if (machine) R.string.kind_machine else R.string.kind_vehicle)
@@ -416,7 +467,8 @@ fun Banner(text: String, tone: Tone = Tone.Ok, modifier: Modifier = Modifier) {
 /** Big number pad. Keys: digits, "." (when allowed) and "<" to delete. */
 @Composable
 fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier = Modifier, keyHeight: Dp? = null) {
-    val height = keyHeight ?: if (LocalFit.current.compact) 58.dp else 70.dp
+    val fit = LocalFit.current
+    val height = keyHeight ?: if (fit.compact) 60.dp else if (fit.wide) 90.dp else 96.dp
     val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf(if (decimal) "." else "", "0", "<"))
     val delete = stringResource(R.string.key_delete)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Gap.s)) {
@@ -432,7 +484,7 @@ fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier 
                             contentAlignment = Alignment.Center,
                         ) {
                             if (key == "<") AfIcon("del", AF.Ink, 30.dp, description = delete)
-                            else Text(key, fontSize = 30.sp, fontWeight = FontWeight.Medium, color = AF.Ink)
+                            else Text(key, fontSize = 34.sp, fontWeight = FontWeight.Medium, color = AF.Ink)
                         }
                     }
                 }
@@ -461,9 +513,9 @@ fun LitresPanel(text: String, unit: String = stringResource(R.string.litres_unit
 fun QuickLitres(values: List<Int>, onPick: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(Gap.s), modifier = Modifier.fillMaxWidth()) {
         for (v in values) {
-            Box(Modifier.weight(1f).height(52.dp).clip(Rounded).background(AF.Mint).clickable(role = Role.Button) { onPick(v) },
+            Box(Modifier.weight(1f).height(if (LocalFit.current.compact) 52.dp else 64.dp).clip(Rounded).background(AF.Mint).clickable(role = Role.Button) { onPick(v) },
                 contentAlignment = Alignment.Center) {
-                Text("$v L", fontSize = 18.sp, color = AF.Green, fontWeight = FontWeight.SemiBold)
+                Text("$v L", fontSize = 20.sp, color = AF.Green, fontWeight = FontWeight.SemiBold)
             }
         }
     }
