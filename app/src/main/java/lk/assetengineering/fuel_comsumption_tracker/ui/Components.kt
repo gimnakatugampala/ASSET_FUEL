@@ -41,6 +41,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,9 +75,10 @@ val Pill = RoundedCornerShape(50)
 
 /**
  * How much room a screen has. [wide]: landscape with room for two panes side by side.
- * [compact]: short screen (an 8-inch tablet in landscape), so keys and panels shrink a little.
+ * [compact]: short screen, so keys and panels shrink a little. An 8-inch Galaxy Tab A in landscape is 601 dp high with
+ * the system bars, a 10.1-inch one 800 dp. [key]: height of a number key, so the whole pad and what follows it fit.
  */
-data class Fit(val wide: Boolean, val compact: Boolean)
+data class Fit(val wide: Boolean, val compact: Boolean, val key: Dp = 90.dp)
 
 val LocalFit = staticCompositionLocalOf { Fit(wide = true, compact = false) }
 
@@ -93,7 +98,8 @@ private fun Modifier.scrolling(state: ScrollState) = moreBelow { state.canScroll
 
 /**
  * Every tablet screen: green bar with Back on the left, the title and what the job is, and Home on the right.
- * [footer] holds the screen's main buttons in a bar that never scrolls away: Cancel first, the gold button last.
+ * [footer] holds the screen's main button in a bar that never scrolls away. There is no Cancel: Back goes one step
+ * back and Home leaves the job, the same on every screen.
  */
 @Composable
 fun Screen(
@@ -107,7 +113,10 @@ fun Screen(
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize().background(AF.Cream)) {
-        val fit = Fit(wide = maxWidth >= 720.dp && maxWidth > maxHeight, compact = maxHeight < 600.dp)
+        val wide = maxWidth >= 720.dp && maxWidth > maxHeight
+        val compact = maxHeight < 680.dp
+        // An 8-inch tablet held upright is 962 dp high, a 10.1-inch one 1280 dp.
+        val fit = Fit(wide, compact, key = if (compact) 60.dp else if (wide) 90.dp else if (maxHeight < 1050.dp) 76.dp else 96.dp)
         CompositionLocalProvider(LocalFit provides fit) {
             // The app draws edge to edge (Android 15+), so the header and footer pad themselves
             // clear of the status bar, the navigation bar and the keyboard.
@@ -149,8 +158,8 @@ private fun Header(title: String, onBack: (() -> Unit)?, onHome: (() -> Unit)?, 
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { AfIcon(icon, Color.White, 26.dp) }
         }
         Column(Modifier.weight(1f).padding(start = Gap.s, end = Gap.s)) {
-            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (context.isNotEmpty()) Text(context, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1,
+            Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (context.isNotEmpty()) Text(context, color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Gap.s), verticalAlignment = Alignment.CenterVertically) {
@@ -318,6 +327,28 @@ fun GoldButton(text: String, enabled: Boolean = true, modifier: Modifier = Modif
     }
 }
 
+/** Something to know before saving, shown beside the gold button. */
+data class Note(val text: String, val tone: Tone = Tone.Warn)
+
+/**
+ * The gold button with words beside it: while it is grey, the next thing it waits for ([needed]); after that, a warning about
+ * what was typed ([note]). Warnings about the litres belong here and never above the number pad: a line that appears there
+ * moves the keys, and the next tap types another number. Three lines are no higher than the button, so the bar keeps its height.
+ */
+@Composable
+fun RowScope.GoldWithNote(text: String, enabled: Boolean, needed: String?, note: Note? = null, icon: String? = null, onClick: () -> Unit) {
+    val shown = if (enabled) note else needed?.let { Note(stringResource(R.string.still_needed, it)) }
+    if (shown != null) {
+        val ink = when (shown.tone) { Tone.Ok -> AF.Green; Tone.Warn -> AF.WarnInk; Tone.Bad -> AF.RedInk }
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (enabled) AfIcon(if (shown.tone == Tone.Ok) "check" else "warn", ink, 26.dp, Modifier.padding(end = Gap.s))
+            Text(shown.text, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, color = ink, maxLines = 3,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+    GoldButton(text, enabled, Modifier.weight(1f), icon, onClick)
+}
+
 /** A secondary action: white with a thin border. */
 @Composable
 fun PlainButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, color: Color = AF.Ink, icon: String? = null,
@@ -365,10 +396,11 @@ fun OwnershipBadge(rented: Boolean) =
 @Composable
 fun ListRow(icon: String, title: String, sub: String = "", selected: Boolean = false, onClick: (() -> Unit)? = null,
             modifier: Modifier = Modifier, right: (@Composable () -> Unit)? = null) {
-    var m = modifier.fillMaxWidth().heightIn(min = 76.dp).clip(Rounded)
+    val compact = LocalFit.current.compact
+    var m = modifier.fillMaxWidth().heightIn(min = if (compact) 60.dp else 76.dp).clip(Rounded)
         .background(if (selected) AF.Mint else AF.Card).border(if (selected) 2.dp else 1.dp, if (selected) AF.Green else AF.Line, Rounded)
     if (onClick != null) m = m.clickable(role = Role.Button, onClick = onClick)
-    Row(m.padding(horizontal = Gap.l, vertical = Gap.m), verticalAlignment = Alignment.CenterVertically) {
+    Row(m.padding(horizontal = Gap.l, vertical = if (compact) Gap.s else Gap.m), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(44.dp).clip(CircleShape).background(if (selected) AF.Card else AF.Mint), contentAlignment = Alignment.Center) {
             AfIcon(if (selected) "check" else icon, AF.Green, 24.dp)
         }
@@ -380,11 +412,57 @@ fun ListRow(icon: String, title: String, sub: String = "", selected: Boolean = f
     }
 }
 
+/** A vehicle or machine in a list. Only rented ones carry a badge, so the list stays quiet. */
 @Composable
-fun AssetRow(asset: Asset, sub: String = "", selected: Boolean = false, onClick: (() -> Unit)? = null) =
-    ListRow(if (asset.isMachine) "machine" else "truck", asset.plate,
-        sub.ifEmpty { listOf(assetKindName(asset.isMachine), asset.assetType, asset.rentalSupplier).filter { it.isNotBlank() }.joinToString(" · ") },
-        selected, onClick) { OwnershipBadge(asset.isRented) }
+fun AssetRow(asset: Asset, onClick: (() -> Unit)? = null) =
+    ListRow(if (asset.isMachine) "machine" else "truck", asset.plate, assetLine(asset), onClick = onClick,
+        right = if (asset.isRented) ({ OwnershipBadge(true) }) else null)
+
+/** "Vehicle · Tipper". */
+@Composable
+fun assetLine(asset: Asset): String = listOf(assetKindName(asset.isMachine), asset.assetType).filter { it.isNotBlank() }.joinToString(" · ")
+
+/** One big choice: a picture, a word or two, and at most one short line. Used wherever the question is "which of these?". */
+@Composable
+fun BigChoice(icon: String, title: String, modifier: Modifier = Modifier, sub: String = "", color: Color = AF.Card, ink: Color = AF.Green,
+              onClick: () -> Unit) {
+    val compact = LocalFit.current.compact
+    val quiet = color == AF.Card
+    BoxWithConstraints(
+        modifier.clip(Rounded).background(color).border(1.dp, if (quiet) AF.Line else color, Rounded)
+            .clickable(role = Role.Button, onClick = onClick).padding(Gap.m),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Little height left (a small tablet with messages showing): picture beside the words, so nothing is cut off.
+        val low = maxHeight < 170.dp
+        val circle = if (low) 56.dp else if (compact) 64.dp else 88.dp
+        val picture: @Composable () -> Unit = {
+            Box(Modifier.size(circle).clip(CircleShape).background(if (quiet) AF.Mint else ink.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center) { AfIcon(icon, ink, circle * 0.56f) }
+        }
+        val words: @Composable (Modifier) -> Unit = { m ->
+            Text(title, fontSize = if (compact) 26.sp else 32.sp, lineHeight = if (compact) 34.sp else 42.sp, fontWeight = FontWeight.SemiBold,
+                color = if (quiet) AF.Ink else ink, textAlign = if (low) TextAlign.Start else TextAlign.Center, modifier = m)
+        }
+        if (low) Row(verticalAlignment = Alignment.CenterVertically) { picture(); words(Modifier.padding(start = Gap.m)) }
+        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            picture(); words(Modifier.padding(top = Gap.m))
+            if (sub.isNotEmpty()) Text(sub, fontSize = 18.sp, lineHeight = 25.sp, color = if (quiet) AF.Muted else ink.copy(alpha = 0.9f),
+                textAlign = TextAlign.Center, modifier = Modifier.padding(top = Gap.xs))
+        }
+    }
+}
+
+/**
+ * Things most slips do not need (km reading, a name, a note). They stay behind one button that says what they are,
+ * so the screen shows only what must be filled in.
+ */
+@Composable
+fun Extra(label: String, startOpen: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable { mutableStateOf(startOpen) }
+    if (open) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Gap.m), content = content)
+    else PlainButton(label, icon = "add") { open = true }
+}
 
 @Composable
 fun assetKindName(machine: Boolean) = stringResource(if (machine) R.string.kind_machine else R.string.kind_vehicle)
@@ -416,7 +494,8 @@ fun Banner(text: String, tone: Tone = Tone.Ok, modifier: Modifier = Modifier) {
 /** Big number pad. Keys: digits, "." (when allowed) and "<" to delete. */
 @Composable
 fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier = Modifier, keyHeight: Dp? = null) {
-    val height = keyHeight ?: if (LocalFit.current.compact) 58.dp else 70.dp
+    val fit = LocalFit.current
+    val height = keyHeight ?: fit.key
     val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf(if (decimal) "." else "", "0", "<"))
     val delete = stringResource(R.string.key_delete)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Gap.s)) {
@@ -432,7 +511,7 @@ fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier 
                             contentAlignment = Alignment.Center,
                         ) {
                             if (key == "<") AfIcon("del", AF.Ink, 30.dp, description = delete)
-                            else Text(key, fontSize = 30.sp, fontWeight = FontWeight.Medium, color = AF.Ink)
+                            else Text(key, fontSize = 34.sp, fontWeight = FontWeight.Medium, color = AF.Ink)
                         }
                     }
                 }
@@ -441,18 +520,22 @@ fun Keypad(onKey: (String) -> Unit, decimal: Boolean = true, modifier: Modifier 
     }
 }
 
-/** The dark panel that shows the litres being typed. */
+/** The dark panel that shows the litres being typed. [label] says which litres, where the screen title does not. */
 @Composable
-fun LitresPanel(text: String, unit: String = stringResource(R.string.litres_unit_long), modifier: Modifier = Modifier) {
+fun LitresPanel(text: String, unit: String = stringResource(R.string.litres_unit_long), modifier: Modifier = Modifier, label: String = "") {
     val compact = LocalFit.current.compact
+    // With a label the panel stands above the number pad, so on a short screen it is lower and the whole pad still fits.
+    val low = compact && label.isNotEmpty()
     Row(
-        modifier.fillMaxWidth().heightIn(min = if (compact) 92.dp else 116.dp).clip(Rounded).background(AF.GreenDeep).padding(horizontal = Gap.xl),
+        modifier.fillMaxWidth().heightIn(min = if (low) 72.dp else if (compact) 92.dp else if (LocalFit.current.key < 90.dp) 100.dp else 116.dp).clip(Rounded).background(AF.GreenDeep).padding(horizontal = Gap.xl),
         horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Bottom,
     ) {
-        Text(text.ifEmpty { "0" }, fontSize = if (compact) 58.sp else 70.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        if (label.isNotEmpty()) Text(label, fontSize = 18.sp, lineHeight = 25.sp, color = Color.White, maxLines = 2,
+            modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(end = Gap.m))
+        Text(text.ifEmpty { "0" }, fontSize = if (low) 44.sp else if (compact) 58.sp else 70.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             color = if (text.isEmpty()) Color.White.copy(alpha = 0.35f) else Color.White,
             modifier = Modifier.padding(bottom = if (compact) 6.dp else 10.dp))
-        Text(unit, fontSize = 20.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(start = Gap.m, bottom = if (compact) 18.dp else 24.dp))
+        Text(unit, fontSize = 20.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(start = Gap.m, bottom = if (low) 14.dp else if (compact) 18.dp else 24.dp))
     }
 }
 
@@ -461,9 +544,9 @@ fun LitresPanel(text: String, unit: String = stringResource(R.string.litres_unit
 fun QuickLitres(values: List<Int>, onPick: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(Gap.s), modifier = Modifier.fillMaxWidth()) {
         for (v in values) {
-            Box(Modifier.weight(1f).height(52.dp).clip(Rounded).background(AF.Mint).clickable(role = Role.Button) { onPick(v) },
+            Box(Modifier.weight(1f).height(if (LocalFit.current.compact) 52.dp else 64.dp).clip(Rounded).background(AF.Mint).clickable(role = Role.Button) { onPick(v) },
                 contentAlignment = Alignment.Center) {
-                Text("$v L", fontSize = 18.sp, color = AF.Green, fontWeight = FontWeight.SemiBold)
+                Text("$v L", fontSize = 20.sp, color = AF.Green, fontWeight = FontWeight.SemiBold)
             }
         }
     }

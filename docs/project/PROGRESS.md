@@ -2,6 +2,19 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22` (tablet UI and Sinhala: `claude/project-thread-momb3q`).
 
+## 2026-12-29
+- Add fuel warns when the litres typed are more than the delivery note (or what was bought, sent or ordered). It shows in red beside the gold button and does not block saving. The office gets a new alert, "More than the delivery note".
+- Nine alerts that showed a code such as `dip_short` in the admin app now have a readable name. A test fails if a new alert has none.
+- Receipts with labels and values in separate columns are read by position: the text goes back into rows, also when the photo is a little crooked. Values under a heading (Qty, Rate, Amount) are read too. Still to be tuned with photos of real station receipts.
+- APK version 2.4 (code 7).
+
+## 2026-12-28
+- Storekeeper app: the old look, made lighter (user's choice after seeing a step-by-step version). Shorter words, bigger buttons, less on each screen; see DECISIONS and the rules in DESIGN.
+- The bottom bar says what is still needed while the gold button is grey.
+- Fits an 8-inch tablet both ways up. A signature keeps every finger position on a slow tablet (before, the end of a stroke could be lost).
+- New Sinhala words are listed in SINHALA_WORDING.md for checking.
+- APK version 2.3 (code 6).
+
 ## 2026-12-09 (late night)
 - Tablet app redesigned after the user's demo ("not user-friendly and not premium"): English and Sinhala, both orientations, every screen scrolls, a calmer premium look (see DECISIONS).
 - Language: a සිංහල | English switch on the setup and sign-in screens and in Tablet settings. It changes at once, without a restart, and is kept per tablet. Every tablet text is a string resource (about 430 texts, values/ and values-si/). Words to check with storekeepers: docs/project/SINHALA_WORDING.md.

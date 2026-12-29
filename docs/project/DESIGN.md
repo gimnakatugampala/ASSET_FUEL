@@ -12,3 +12,14 @@ Figma file "Asset Fuel – App Screens" (key UvKlMlEdKNnbjiZXeQfLtI). Screenshot
 
 ## Tablet screen list for the pilot
 See SCOPE.md. Every tablet screen has Back on the left of the header and Home on the right.
+
+## Rules for storekeeper screens (2026-12-28)
+The people using the tablet are not used to apps. The user likes the layout of the first version: keep it, and keep it light.
+1. A job stays on one screen: what it is for and the details on the left, the litres and the number pad on the right.
+2. One gold button in the footer, always in the same place. No Cancel: Back and Home do that. While it is grey, the bar says the one thing still needed.
+3. Once something is chosen (station, store, delivery), show only the chosen line with "Change".
+4. Things that are rarely filled in go behind one "Add ..." button (`Extra`). Km and work site stay visible.
+5. Show a message only when the storekeeper has to know or do something. No explaining texts.
+6. Everything must fit an 8-inch tablet (about 961 x 529 dp free in landscape), in Sinhala too: all number keys and the main button visible.
+7. `BigChoice` measures its own space, so never put it in a row sized with `IntrinsicSize` (it crashes).
+8. Never show anything above the number pad that can appear while someone is typing: the keys move and the next tap types another number (3,955 L was saved as 3,622 L in a test). Warnings about the litres go beside the gold button (`GoldWithNote`).

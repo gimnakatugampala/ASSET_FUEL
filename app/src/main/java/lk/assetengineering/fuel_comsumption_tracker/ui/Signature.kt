@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -84,6 +85,7 @@ class SignatureState {
 }
 
 /** A white box to sign in with a finger. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SignaturePad(state: SignatureState, modifier: Modifier = Modifier, hint: String = stringResource(R.string.sign_here)) {
     Box(
@@ -98,15 +100,19 @@ fun SignaturePad(state: SignatureState, modifier: Modifier = Modifier, hint: Str
                     down.consume()
                     state.current.clear()
                     state.current.add(down.position)
+                    val add = { p: Offset ->
+                        val inside = Offset(p.x.coerceIn(0f, size.width.toFloat()), p.y.coerceIn(0f, size.height.toFloat()))
+                        if (inside != state.current.lastOrNull()) state.current.add(inside)
+                    }
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        // A slow tablet sends several finger positions in one event, and the last one only when the finger
+                        // lifts. All of them belong to the line.
+                        for (past in change.historical) add(past.position)
+                        add(change.position)
                         if (!change.pressed) break
-                        if (change.positionChanged()) {
-                            val p = change.position
-                            state.current.add(Offset(p.x.coerceIn(0f, size.width.toFloat()), p.y.coerceIn(0f, size.height.toFloat())))
-                            change.consume()
-                        }
+                        if (change.positionChanged()) change.consume()
                     }
                     if (state.current.isNotEmpty()) state.strokes.add(state.current.toList())
                     state.current.clear()

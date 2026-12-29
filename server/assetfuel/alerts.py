@@ -26,6 +26,7 @@ RULES = {
     "bc_mismatch": "BC entry differs from slip",
     "typed_instead_of_scanned": "Typed instead of scanned",
     "short_delivery": "Short delivery",
+    "over_delivery": "More than the delivery note",
     "duplicate_receipt": "Duplicate station receipt",
     "plate_mismatch": "Plate on receipt differs",
     "receipt_below_authorised": "Receipt below authorised litres",
@@ -44,6 +45,15 @@ RULES = {
     "barrel_lost": "Barrel reported lost",
     "statement_unrecorded": "Station billed fuel with no slip",
     "statement_mismatch": "Station bill differs from slip",
+    "barrels_overfilled": "More fuel than the barrels hold",
+    "no_seals": "Barrels sent without seals",
+    "seal_range": "Seal numbers do not match barrels",
+    "barrels_missing": "Barrels missing on arrival",
+    "seal_broken": "Broken or missing seals",
+    "dip_short": "Barrels short on dip check",
+    "sensor_drop": "Fuel left the tank with no slip",
+    "sensor_rise": "Fuel came in with no receipt",
+    "sensor_stock": "Tank sensor differs from records",
 }
 
 FINGERPRINT_DISTANCE = 6  # of 64 bits: the same paper photographed again still matches
@@ -144,6 +154,8 @@ def check_movement(db: Session, m: Movement) -> None:
         raise_alert(db, "short_delivery", "medium", f"{m.store.code if m.store else ''} received {litres(m.expected_ml - m.litres_ml)} L less than ordered",
                     f"Slip {m.slip_no}: {litres(m.litres_ml)} L received against {litres(m.expected_ml)} L on {m.reference or 'the order'}.",
                     m.id, movement_id=m.id, store_id=m.store_id)
+    elif m.kind == "receipt" and m.expected_ml and m.litres_ml > m.expected_ml:
+        _check_over_delivery(db, m)
 
     if m.kind in ("outside", "purchase", "receipt"):
         _check_receipt_evidence(db, m)
@@ -172,6 +184,25 @@ def check_movement(db: Session, m: Movement) -> None:
                         m.id, movement_id=m.id, asset_id=m.asset_id)
 
 
+def _check_over_delivery(db: Session, m: Movement) -> None:
+    """More litres added than the paper says: a typing slip, or stock that is not in the tank."""
+    over = m.litres_ml - m.expected_ml
+    # A small difference can be the dip or the meter: high only past the limit used for stock counts.
+    limit = max(m.expected_ml * setting_float(db, "count_gap_percent") / 100, setting_float(db, "count_gap_litres") * 1000)
+    purchase = db.get(Movement, m.purchase_id) if m.purchase_id else None
+    if purchase is None:
+        against, paper = "than the delivery note", f"on {m.reference or 'the delivery note'}"
+    elif purchase.kind == "transfer":
+        against, paper = "than was sent", f"sent on {purchase.slip_no}"
+    else:
+        against, paper = "than was bought", f"bought on {purchase.slip_no} (receipt {purchase.reference})"
+    raise_alert(db, "over_delivery", "high" if over > limit else "medium",
+                f"{m.store.code if m.store else 'The store'} added {litres(over)} L more {against}",
+                f"Slip {m.slip_no}: {litres(m.litres_ml)} L added against {litres(m.expected_ml)} L {paper}. "
+                "Recorded stock may be higher than the tank. Check the litres typed.",
+                m.id, movement_id=m.id, store_id=m.store_id)
+
+
 def _hamming(a: str, b: str) -> int:
     return bin(int(a, 16) ^ int(b, 16)).count("1")
 
@@ -184,14 +215,16 @@ def _check_receipt_evidence(db: Session, m: Movement) -> None:
                     f"{litres(m.litres_ml)} L. Reason given: {m.no_photo_reason}", m.id, movement_id=m.id,
                     asset_id=m.asset_id, store_id=m.store_id)
     changes = []
-    if m.read_litres_ml is not None and m.read_litres_ml != m.litres_ml:
+    # A delivery that differs from its note was not "changed by hand": the short or over delivery alert covers it.
+    note_kept = m.kind == "receipt" and m.expected_ml == m.read_litres_ml
+    if m.read_litres_ml is not None and m.read_litres_ml != m.litres_ml and not note_kept:
         changes.append(f"litres {litres(m.read_litres_ml)} read, {litres(m.litres_ml)} saved")
     if m.read_reference and m.read_reference.upper() != (m.reference or "").upper():
         changes.append(f"number {m.read_reference} read, {m.reference} saved")
     if m.read_amount_cents is not None and m.amount_cents is not None and m.read_amount_cents != m.amount_cents:
         changes.append(f"amount Rs {m.read_amount_cents / 100:,.2f} read, Rs {m.amount_cents / 100:,.2f} saved")
     if changes:
-        more = m.read_litres_ml is not None and m.litres_ml > m.read_litres_ml
+        more = m.read_litres_ml is not None and m.litres_ml > m.read_litres_ml and not note_kept
         raise_alert(db, "reading_changed", "high" if more else "medium", f"{m.slip_no}: {what} values changed by hand",
                     "; ".join(changes).capitalize() + ". Compare with the photo.", m.id, movement_id=m.id,
                     asset_id=m.asset_id, store_id=m.store_id)
