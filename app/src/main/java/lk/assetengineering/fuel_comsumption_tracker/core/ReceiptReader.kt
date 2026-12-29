@@ -22,6 +22,9 @@ data class ReceiptRead(
  */
 object ReceiptReader {
     private val NUMBER = "([0-9][0-9,]*(?:[.][0-9]{1,3})?)"
+    // Text recognition often sees a space in a number: "11, 320.00" or "40. 00". A line number, "1. 50 L", stays as it is.
+    private val SPACE_AT_COMMA = Regex("""(?<![0-9])([0-9]{1,3})\s?,\s?(?=[0-9]{3}(?![0-9]))""")
+    private val SPACE_AT_POINT = Regex("""([0-9]{2})(?:\s[.]\s?|[.]\s)(?=[0-9]{2}(?![0-9.]))""")
     private val LITRE_LABEL = Regex("""\b(?:LITRES?|LITERS?|LTRS?|VOLUME|QTY|QUANTITY|VOL)\b[^0-9\n]{0,12}$NUMBER""")
     private val LITRE_UNIT = Regex("""$NUMBER\s*(?:L|LT|LTR|LTRS|LITRES?|LITERS?)\b""")
     private val AMOUNT_LABEL = Regex("""\b(?:TOTAL|NET\s*AMOUNT|AMOUNT|AMT|SALE|VALUE)\b[^0-9\n]{0,14}$NUMBER""")
@@ -63,7 +66,8 @@ object ReceiptReader {
     }
 
     private fun lines(text: String): List<String> =
-        text.uppercase(Locale.ROOT).replace('\u00A0', ' ').lines().map { it.trim() }.filter { line -> line.any { it.isLetterOrDigit() } }
+        text.uppercase(Locale.ROOT).replace('\u00A0', ' ').lines()
+            .map { it.replace(SPACE_AT_COMMA, "$1,").replace(SPACE_AT_POINT, "$1.") }.map { it.trim() }.filter { line -> line.any { it.isLetterOrDigit() } }
 
     private enum class Column { Litres, Price, Amount }
 

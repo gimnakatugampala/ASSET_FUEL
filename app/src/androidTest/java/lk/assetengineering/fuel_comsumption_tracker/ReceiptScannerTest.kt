@@ -38,13 +38,15 @@ class ReceiptScannerTest {
         return file
     }
 
-    @Test
-    fun readsValuesInAColumnOfTheirOwn() = runBlocking {
-        for (degrees in listOf(0f, 5f, -5f)) {
-            val r = ReceiptScanner.read(photo(degrees))
-            assertEquals("Litres at $degrees degrees in:\n${r.text}", 40_000L, r.litresMl)
-            assertEquals("Amount at $degrees degrees in:\n${r.text}", 1_132_000L, r.amountCents)
-            assertEquals("Number at $degrees degrees in:\n${r.text}", "88231", r.number)
-        }
+    private fun check(degrees: Float) = runBlocking {
+        val r = ReceiptScanner.read(photo(degrees))
+        assertEquals("Read:\n${r.text}\n", listOf(40_000L, 1_132_000L, "88231", "LN-3374"),
+            listOf(r.litresMl, r.amountCents, r.number, r.plate))
     }
+
+    @Test fun readsColumnsOnAStraightPhoto() = check(0f)
+
+    @Test fun readsColumnsTiltedRight() = check(5f)
+
+    @Test fun readsColumnsTiltedLeft() = check(-5f)
 }

@@ -215,6 +215,17 @@ class FuelTest {
         assertNull(ReceiptReader.read("Total litres 40.00").amountCents)
     }
 
+    /** Seen with the real text recognition: "Rs 11,320.00" came back as "Rs 11, 320.00" and was read as Rs 11. */
+    @Test
+    fun readsNumbersWithASpaceInside() {
+        for (total in listOf("11, 320.00", "11 ,320.00", "11,320. 00", "11, 320 .00"))
+            assertEquals(total, 1_132_000L, ReceiptReader.read("TOTAL Rs $total").amountCents)
+        assertEquals(123_456_700L, ReceiptReader.read("TOTAL Rs 1, 234, 567.00").amountCents)
+        assertEquals(13_200_000L, ReceiptReader.read("Quantity 13, 200 L").litresMl)
+        assertEquals(40_000L, ReceiptReader.read("Qty 40. 00").litresMl)
+        assertEquals(50_000L, ReceiptReader.read("1. 50 L").litresMl)
+    }
+
     @Test
     fun litresAboveTheDeliveryNote() {
         assertEquals(400_000L, Fuel.overNote(7_000_000, 6_600_000))
