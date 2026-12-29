@@ -482,6 +482,34 @@ class BcDraft(Base):
     written_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow)
 
 
+class BcConnection(Base):
+    """The Business Central link an admin saved in the admin web app (one row, id 1).
+    When it exists it is used instead of the BC_* environment variables."""
+    __tablename__ = "bc_connection"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    server_url: Mapped[str] = mapped_column(String(300))  # https://server:7048/BC140/ODataV4
+    company: Mapped[str] = mapped_column(String(120))
+    tenant: Mapped[str] = mapped_column(String(60), default="")  # only on multitenant servers
+    auth: Mapped[str] = mapped_column(String(10), default="basic")  # basic | ntlm
+    username: Mapped[str] = mapped_column(String(120), default="")
+    password_enc: Mapped[str] = mapped_column(Text, default="")  # encrypted, never sent back to a browser
+    item_no: Mapped[str] = mapped_column(String(20), default="800052")
+    locations_service: Mapped[str] = mapped_column(String(60), default="AF_Locations")
+    ledger_service: Mapped[str] = mapped_column(String(60), default="AF_ItemLedger")
+    read_orders: Mapped[bool] = mapped_column(Boolean, default=False)
+    orders_service: Mapped[str] = mapped_column(String(60), default="AF_PurchaseLines")
+    send_drafts: Mapped[bool] = mapped_column(Boolean, default=False)
+    draft_service: Mapped[str] = mapped_column(String(60), default="AF_ItemJournal")
+    draft_template: Mapped[str] = mapped_column(String(10), default="ITEM")
+    draft_batch: Mapped[str] = mapped_column(String(10), default="ASSETFUEL")
+    draft_issues: Mapped[bool] = mapped_column(Boolean, default=True)
+    draft_receipts: Mapped[bool] = mapped_column(Boolean, default=True)
+    go_live: Mapped[str] = mapped_column(String(10), default="")  # ISO date
+    updated_by: Mapped[str | None] = mapped_column(ForeignKey("user_account.id"))
+    updated_at: Mapped[datetime] = mapped_column(UTC(), default=utcnow, onupdate=utcnow)
+
+
 class SensorReading(Base):
     """A tank level reading from a level sensor."""
     __tablename__ = "sensor_reading"

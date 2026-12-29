@@ -410,6 +410,9 @@ class FakeBcWrite:
     def get_all(self, service, params):
         return self.lines if service == "AF_PurchaseLines" else self.journal
 
+    def metadata(self):
+        return {}
+
     def post(self, service, body):
         self.posted.append(body)
         self.journal.append(body)
@@ -485,7 +488,7 @@ def test_bc_draft_lines_are_written_once_and_only_when_switched_on(client, setup
     fake = FakeBcWrite(journal=[{"Document_No": "GIN-OLD", "Line_No": 30000, "Journal_Template_Name": "ITEM",
                                  "Journal_Batch_Name": "ASSETFUEL"}])
     with session() as db:
-        monkeypatch.setattr(bc, "BcClient", lambda: fake)
+        monkeypatch.setattr(bc, "BcClient", lambda *_: fake)
         monkeypatch.setattr(bc, "sync_locations", lambda db, c: 0)
         monkeypatch.setattr(bc, "sync_ledger", lambda db, c: 0)
         assert "drafts" not in bc.run_sync(db)  # switched off: nothing written

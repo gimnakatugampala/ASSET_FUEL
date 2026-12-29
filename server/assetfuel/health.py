@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from .config import settings
+from . import bclink
 from .ledger import litres, setting_float, store_stock_ml
 from .models import Asset, CorrectionRequest, Device, Movement, StockCount, Store, User
 
@@ -101,7 +101,7 @@ def store_blockers(db: Session, store: Store) -> list[str]:
     tablets = db.scalars(select(Device).where(Device.store_id == store.id, Device.active.is_(True))).all()
     if tablets:
         out.append(f"{len(tablets)} tablet(s) set up on this store. Switch them off, or set them up on another store.")
-    if settings.bc_enabled:
+    if bclink.load(db).enabled:
         waiting = db.scalar(select(func.count()).select_from(Movement).where(
             Movement.store_id == store.id, Movement.erp_status == "pending")) or 0
         if waiting:

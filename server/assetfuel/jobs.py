@@ -9,7 +9,7 @@ import logging
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, bc, notify, texts
+from . import alerts, bc, bclink, notify, texts
 from .config import settings
 from .db import session
 from .models import JobState
@@ -35,7 +35,7 @@ def _due(db, name: str, every: timedelta, now: datetime) -> bool:
 def tick(now: datetime | None = None) -> None:
     now = now or datetime.now(timezone.utc)
     with session() as db:
-        if settings.bc_enabled and _due(db, "bc_timer", timedelta(minutes=settings.bc_sync_minutes), now):
+        if bclink.load(db).enabled and _due(db, "bc_timer", timedelta(minutes=settings.bc_sync_minutes), now):
             result = bc.run_sync(db)
             if not result["ok"]:
                 log.warning("BC read failed: %s", result["error"])

@@ -10,4 +10,5 @@
 | 6 | Alerts by email only, or SMS too | User | Email plus in-app list |
 | 7 | Rental fuel: company cost or recoverable | Finance | Ownership recorded; rule later |
 | 8 | How GINs are entered in BC; does page 38 expose External Document No.; are vehicles in BC | BC administrator | Match on External Document No., then Document No. |
+| 10 | Dynamics: publish pages 15, 38, 518 and 40, a user without posting permission, a test company, and which sign-in type the server uses (Dynamics user or Windows) | IT | The link stays off |
 | 9 | Pilot store and site, and the SK who tests | User | – |

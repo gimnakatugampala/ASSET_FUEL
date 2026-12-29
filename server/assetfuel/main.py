@@ -10,10 +10,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import __version__
+from . import __version__, bclink
 from .api import admin, auth, sensor, tablet
 from .config import settings
-from .db import create_all, init_engine
+from .db import create_all, init_engine, session
 from .jobs import Runner
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -44,7 +44,9 @@ def create_app(database_url: str | None = None, run_jobs: bool | None = None) ->
 
     @app.get("/api/v1/health")
     def health():
-        return {"ok": True, "version": __version__, "bc_enabled": settings.bc_enabled}
+        with session() as db:
+            link = bclink.load(db).enabled
+        return {"ok": True, "version": __version__, "bc_enabled": link}
 
     if settings.admin_dir and Path(settings.admin_dir, "index.html").is_file():
         root = Path(settings.admin_dir).resolve()
