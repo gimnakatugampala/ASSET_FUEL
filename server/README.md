@@ -55,35 +55,50 @@ uvicorn assetfuel.main:create_app --factory --host 0.0.0.0 --port 8080
 | `TEXT_PROVIDER` | none (texts off) | `webhook` (any SMS gateway, JSON `{"to","text","channel"}` to `TEXT_WEBHOOK_URL` with `TEXT_WEBHOOK_TOKEN`) or `twilio` (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`) |
 | `TEXT_CHANNEL` | `sms` | `sms` or `whatsapp`. Admins add their mobile number and switch on "Text me high alerts" in the admin app |
 
-## Business Central 2019: the one-time setup (read only)
+## Business Central 2019 (Dynamics): the one-time setup
 
-The server only reads from BC unless the optional draft lines below are switched on. It never posts anything there.
+An admin sets the link up in the admin web app: **Setup, Dynamics**. The page takes the server link, user name, password and company, has a **Test connection** button (it only reads) and switches for purchase orders and draft entries. The `BC_*` variables above still work, but a link saved on the page is used instead of them.
 
-1. In BC, open **Web Services** and add two rows. Tick **Published** on both.
-   - Object type Page, object ID **15** (Location List), service name **AF_Locations**.
-   - Object type Page, object ID **38** (Item Ledger Entries), service name **AF_ItemLedger**.
-2. Create a BC user with read permission only, for example `ASSETFUEL`. On its user card, generate a **Web Service Access Key**. That key is the `BC_PASSWORD`.
-3. Copy the **OData V4 URL** shown for AF_Locations, and remove `/AF_Locations` from the end. That is `BC_ODATA_BASE`.
-4. Test it: `python -m assetfuel.cli bc-sync`. It prints how many locations and diesel entries it read.
-5. Office rule: when posting a GIN or GRN in BC, **type the tablet slip number (for example `GIN-KDW1-A00042`) in External Document No.**. The server then marks that slip **Posted in BC** on its own.
+What the BC administrator does first:
+
+1. In BC, open **Web Services** and add these rows. Tick **Published** on each.
+
+   | Object type | Object ID | Service name | Used for |
+   |---|---|---|---|
+   | Page | 15 (Location List) | `AF_Locations` | Store and site codes |
+   | Page | 38 (Item Ledger Entries) | `AF_ItemLedger` | Seeing what is posted |
+   | Page | 518 (Purchase Lines) | `AF_PurchaseLines` | Open diesel orders (optional) |
+   | Page | 40 (Item Journal) | `AF_ItemJournal` | Draft GIN/GRN lines (optional) |
+
+2. Create a BC user, for example `ASSETFUEL`, that may read those pages and, for draft entries, insert item journal lines. **No posting permission.**
+   - Server uses *NavUserPassword*: generate a **Web Service Access Key** on the user card and use it as the password. Choose **Dynamics user** on the page.
+   - Server uses *Windows*: a Windows account. Choose **Windows user** on the page. The BC server must accept NTLM for web services (`ServicesUseNTLMAuthentication`, or Negotiate falling back to NTLM). Kerberos-only servers are not supported.
+3. For draft entries, create an item journal batch: template **ITEM**, batch **ASSETFUEL**. Leave **No. Series** and **Posting No. Series** empty, so the slip number stays as the document number.
+4. Let the Asset Fuel server reach the OData port (7048 by default), with SSL on. Over plain http the password can be read on the network.
+5. Give the admin the **OData V4 URL** from the Web Services page. The whole URL can be pasted; the company and page name are picked out of it.
+
+Start with a **test company**. When you change the company later, the page asks whether it is a different company. *Start fresh* removes the copied entries of the old company and puts the slips linked to them back to waiting. Slips and stock never change.
+
+The password is stored encrypted with a key made from `ASSET_FUEL_SECRET_KEY`, and is never sent back to a browser. If that variable is not set, or changes, the password must be typed again. A saved password is only ever used for the server and user name it was typed for.
+
+`python -m assetfuel.cli bc-sync` does one read from the command line. To try the page without a real BC, run `python tests/fake_bc.py`.
 
 How matching works:
 
-- **Slip number match.** BC External Document No. (or Document No.) equals a slip number, so the slip is Posted. If the litres or the location differ, a *BC entry differs from slip* alert is raised.
+- **Slip number match.** BC Document No. (or External Document No., when page 38 shows it) equals a slip number, so the slip is Posted. BC holds 20 characters in Document No.; for a longer slip number its last 20 are used. If the litres or the location differ, a *BC entry differs from slip* alert is raised.
 - **Probable match.** There is no slip number, but exactly one waiting slip has the same store location, day and litres. It is marked Posted (probable), which the admin app shows.
 - **Missing in app.** A BC issue at a store location has no slip after 24 hours. A **high** alert is raised: fuel may have been issued without the tablet.
 - **Not posted.** A slip still waits after 10 days. A medium alert asks the office to post it.
 
-### Optional: open purchase orders (read only)
+### Open purchase orders (read only, off until switched on)
 
-Publish page **518** (Purchase Lines) as **AF_PurchaseLines** and set `BC_PURCHASE_LINES_SERVICE=AF_PurchaseLines`. Each BC read copies the open diesel PO lines (item `BC_ITEM_NO`, outstanding quantity above 0). A line shows on the tablet of the store whose BC location matches. The storekeeper taps it under Add fuel: the PO number and the litres still to come are filled in, so a short delivery is flagged. When BC no longer lists the line (received and posted), it closes here.
+Each BC read copies the open diesel PO lines (the diesel item, outstanding quantity above 0). A line shows on the tablet of the store whose BC location matches. The storekeeper taps it under Add fuel: the PO number and the litres still to come are filled in, so a short delivery is flagged. When BC no longer lists the line (received and posted), it closes here.
 
-### Optional: draft GIN/GRN lines (writes to BC; keep off until IT agrees)
+### Draft GIN/GRN lines (the only write to BC, off until switched on)
 
-1. Create an item journal batch, for example template **ITEM**, batch **ASSETFUEL**. Nothing posts from it on its own.
-2. Publish page **40** (Item Journal) as **AF_ItemJournal**. Give the `ASSETFUEL` BC user permission to insert item journal lines (still no posting permission).
-3. Set `BC_DRAFT_SERVICE=AF_ItemJournal` (and the template/batch if different). Set `BC_GO_LIVE` so older slips are not drafted.
-4. At each BC read, every new slip is added once as an unposted line: Document No. = slip number, quantity, location, posting date, description. The office opens the batch, checks the lines and posts them. Posting puts the slip number in the ledger, so the slip turns **Posted** on its own.
+At each BC read, every new slip since the start date is added once as an unposted item journal line: Document No. = slip number, quantity (after approved corrections), location, posting date, description. The office opens the batch, checks the lines and posts them. Posting puts the slip number in the ledger, so the slip turns **Posted** on its own. A receipt against a PO is not drafted: the office receives the PO in BC.
+
+This is tested against a pretend BC server only (`tests/fake_bc.py`). If the real one refuses because the Item Journal page opens a question window, the BC partner can publish a small page on the Item Journal Line table with the same fields instead; its service name goes on the Dynamics page under *Names used in Dynamics*.
 
 
 ## Outside filling stations and fuel cards

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from . import bclink
 from .config import settings
 from .ledger import get_setting, litres, setting_float, store_stock_ml
 from .models import (Alert, Asset, BcEntry, CorrectionRequest, MeterReading, Movement, Photo, Reprint, StockCount, Store,
@@ -327,12 +328,13 @@ def _check_many_corrections(db: Session, user_id: str | None, when: datetime) ->
 def run_periodic(db: Session, now: datetime | None = None) -> None:
     """Rules that depend on time passing rather than on a new entry."""
     now = now or datetime.now(timezone.utc)
-    if settings.bc_enabled:
+    link = bclink.load(db)
+    if link.enabled:
         cutoff = now - timedelta(days=setting_float(db, "unposted_days"))
         stale = db.scalars(select(Movement).where(
             Movement.kind.in_(("issue", "receipt")), Movement.erp_status == "pending", Movement.occurred_at < cutoff)).all()
         for m in stale:
-            if settings.bc_go_live and _local(m.occurred_at).date() < settings.bc_go_live:
+            if link.go_live and _local(m.occurred_at).date() < link.go_live:
                 continue
             raise_alert(db, "slip_unposted", "medium", f"{m.slip_no} not posted in BC yet",
                         f"{litres(m.litres_ml)} L on {_local(m.occurred_at).strftime('%d %b')}. Post it with the slip number in External Document No.",
@@ -375,11 +377,12 @@ def _check_transit(db: Session, now: datetime) -> None:
 
 def _check_bc_missing(db: Session, now: datetime) -> None:
     grace = timedelta(hours=setting_float(db, "bc_unmatched_hours"))
+    go_live = bclink.load(db).go_live
     store_locations = {s.bc_location_code or s.code for s in db.scalars(select(Store).where(Store.active.is_(True)))}
     entries = db.scalars(select(BcEntry).where(BcEntry.movement_id.is_(None), BcEntry.quantity_ml < 0,
                                                BcEntry.location_code.in_(store_locations))).all()
     for e in entries:
-        if settings.bc_go_live and e.posting_date < settings.bc_go_live.isoformat():
+        if go_live and e.posting_date < go_live.isoformat():
             continue
         if _aware(e.fetched_at) > now - grace:
             continue

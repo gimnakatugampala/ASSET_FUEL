@@ -4,6 +4,11 @@ Newest first. "User" is the project owner (GIMNA).
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-29 | The Dynamics link is set up in the admin web app (Setup, Dynamics): server link, user name, password, company, purchase orders and draft entries. A saved link replaces the BC_* variables. Only admins see it | User asked; details by Claude |
+| 2026-12-29 | GIN and GRN go to Dynamics as unposted journal lines and link themselves when a person posts them. Automatic posting is not agreed | User asked for automatic linking; drafts first by Claude |
+| 2026-12-29 | The Dynamics password is encrypted with a key made from ASSET_FUEL_SECRET_KEY, never shown again, and only used for the server and user it was typed for | Claude |
+| 2026-12-29 | Moving from the test company to the live one starts fresh: entries copied from the old company go, slips linked to them wait again. Slips and stock do not change | Claude |
+| 2026-12-29 | Draft lines carry the litres after an approved correction. Slip numbers over 20 characters are cut to their last 20 for BC's Document No. | Claude |
 | 2026-12-09 | Tablet languages are English and Sinhala. The storekeeper switches on the setup or sign-in screen (or Tablet settings); the choice is kept per tablet, and a new tablet starts in Sinhala if the device language is Sinhala, else English. Sinhala is everyday spoken Sinhala with the English words storekeepers already use (ස්ලිප්, ස්ටොක්, ස්කෑන්, ෂෙඩ්, බවුසරය); list to check in SINHALA_WORDING.md. Tamil can be added later as values-ta | User asked for English and Sinhala; wording by Claude |
 | 2026-12-09 | Printed slips, the slip preview on screen, and everything saved or sent to the server stay in English (job titles, fix reasons, notes). Thermal printers have no Sinhala font, and the office, the admin app and BC read English. The tablet only shows these translated | Claude |
 | 2026-12-09 | The tablet works in landscape and portrait and follows how it is held. Turning it does not restart the screen, so nothing typed or signed is lost (also lighter on the Tab A's memory). Every screen scrolls; buttons sit in a fixed footer so the main action is always visible | User asked; details by Claude |

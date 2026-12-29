@@ -1,12 +1,15 @@
 """Passwords, PINs, admin session tokens and tablet tokens."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 
 from .config import settings
 
@@ -36,6 +39,24 @@ def verify_secret(secret: str, stored: str | None) -> bool:
         return hmac.compare_digest(_pbkdf2(secret, bytes.fromhex(salt), int(iterations)).hex(), digest)
     except ValueError:
         return False
+
+
+@lru_cache(maxsize=4)
+def _box(secret_key: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(_pbkdf2(secret_key, b"asset-fuel saved passwords v1", PIN_ITERATIONS)))
+
+
+def encrypt(text: str) -> str:
+    """For a password the server must be able to use again (Business Central). Needs the server's secret key to read."""
+    return _box(settings.secret_key).encrypt(text.encode()).decode()
+
+
+def decrypt(token: str) -> str | None:
+    """None when the server's secret key is not the one it was saved with."""
+    try:
+        return _box(settings.secret_key).decrypt(token.encode()).decode()
+    except InvalidToken:
+        return None
 
 
 def hash_pin(pin: str) -> str:

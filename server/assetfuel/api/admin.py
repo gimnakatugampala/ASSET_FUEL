@@ -16,15 +16,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import alerts, bc, excel, health, labels, serialize, statement
+from .. import alerts, bc, bclink, excel, health, labels, serialize, statement
 from ..config import settings
 from ..db import get_db
 from ..deps import admin_user, current_user
-from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, litres, make_adjustment, new_asset_code,
+from ..ledger import (DEFAULT_SETTINGS, TEXT_SETTINGS, all_settings, audit, content_hash, effective_ml, litres, make_adjustment, new_asset_code,
                       next_number, next_revision, find_asset_by_plate, normalise_plate, plate_digits, setting_float, store_stock_ml, touch)
-from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, Evidence, EvidenceRequest, AuditLog, BcDraft, BcEntry, CorrectionRequest, Device, EnrollCode, ExpectedDelivery, JobState, Location,
+from ..models import (BARREL_STATUSES, Alert, Asset, Barrel, BarrelEvent, Evidence, EvidenceRequest, AuditLog, BcConnection, BcDraft, BcEntry, CorrectionRequest, Device, EnrollCode, ExpectedDelivery, JobState, Location,
                       MeterReading, Movement, Photo, SensorReading, Setting, Signature, Station, StockCount, Store, User)
-from ..security import hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
+from ..security import encrypt, hash_pin, hash_secret, new_enroll_code, token_hash, validate_password
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -243,15 +243,16 @@ def set_erp(movement_id: str, body: ErpLinkIn, user: User = Depends(current_user
 
 def _erp_status(db: Session) -> dict:
     state = db.get(JobState, "bc")
+    link = bclink.load(db)
     pending = db.scalar(select(func.count()).select_from(Movement).where(
         Movement.kind.in_(("issue", "receipt")), Movement.erp_status == "pending")) or 0
     missing = db.scalar(select(func.count()).select_from(BcEntry).where(BcEntry.movement_id.is_(None))) or 0
     drafted = db.scalar(select(func.count()).select_from(BcDraft).where(BcDraft.status == "written")) or 0
     draft_failed = db.scalar(select(func.count()).select_from(BcDraft).where(BcDraft.status == "failed")) or 0
-    return {"enabled": settings.bc_enabled, "go_live": settings.bc_go_live.isoformat() if settings.bc_go_live else None,
-            "purchase_orders": settings.bc_po_enabled, "drafts": settings.bc_drafts_enabled,
+    return {"enabled": link.enabled, "company": link.company, "go_live": link.go_live.isoformat() if link.go_live else None,
+            "purchase_orders": link.orders_enabled, "drafts": link.drafts_enabled,
             "drafts_written": drafted, "drafts_failed": draft_failed,
-            "draft_batch": f"{settings.bc_draft_template} / {settings.bc_draft_batch}" if settings.bc_drafts_enabled else "",
+            "draft_batch": f"{link.draft_template} / {link.draft_batch}" if link.drafts_enabled else "",
             "last_run_at": serialize.dt_to_ms(state.last_run_at) if state and state.last_run_at else None,
             "last_ok_at": serialize.dt_to_ms(state.last_ok_at) if state and state.last_ok_at else None,
             "last_error": state.last_error if state else "", "waiting": pending, "missing_in_app": missing}
@@ -273,7 +274,7 @@ def erp_overview(user: User = Depends(current_user), db: Session = Depends(get_d
     def waiting_row(m):
         row = serialize.movement(m, names)
         d = drafts.get(m.id)
-        row["bc_draft"] = {"status": d.status, "line_no": d.line_no, "error": d.error} if d else None
+        row["bc_draft"] = {"status": d.status, "line_no": d.line_no, "batch": d.batch, "error": d.error} if d else None
         return row
     return {"status": _erp_status(db), "waiting": [waiting_row(m) for m in waiting],
             "expected_deliveries": [{**serialize.expected_delivery(d), "store_code": stores.get(d.store_id or "")}
@@ -287,6 +288,127 @@ def erp_sync(user: User = Depends(admin_user), db: Session = Depends(get_db)):
     alerts.run_periodic(db)
     db.commit()
     return {**result, "status": _erp_status(db)}
+
+
+SERVICE = r"^[A-Za-z][A-Za-z0-9_]{0,59}$"
+
+
+class ConnectionIn(BaseModel):
+    """The Dynamics link as the admin typed it. An empty password keeps the saved one."""
+    enabled: bool = True
+    server_url: str = Field(min_length=4, max_length=500)
+    company: str = Field(default="", max_length=120)
+    auth: str = Field(default="basic", pattern="^(basic|ntlm)$")
+    username: str = Field(min_length=1, max_length=120)
+    password: str = Field(default="", max_length=250)
+    item_no: str = Field(default="800052", min_length=1, max_length=20)
+    locations_service: str = Field(default="AF_Locations", pattern=SERVICE)
+    ledger_service: str = Field(default="AF_ItemLedger", pattern=SERVICE)
+    read_orders: bool = False
+    orders_service: str = Field(default="AF_PurchaseLines", pattern=SERVICE)
+    send_drafts: bool = False
+    draft_service: str = Field(default="AF_ItemJournal", pattern=SERVICE)
+    draft_template: str = Field(default="ITEM", min_length=1, max_length=10)
+    draft_batch: str = Field(default="ASSETFUEL", min_length=1, max_length=10)
+    draft_issues: bool = True
+    draft_receipts: bool = True
+    go_live: date | None = None
+    # Only when the company or server changes and entries were already copied: "fresh" or "keep".
+    switch: str | None = Field(default=None, pattern="^(fresh|keep)$")
+
+
+def _connection_out(db: Session) -> dict:
+    row, link = db.get(BcConnection, 1), bclink.load(db)
+    values = {k: getattr(row, k) for k in ConnectionIn.model_fields if row and hasattr(row, k)}
+    if row is None:
+        values = {"enabled": link.enabled, "server_url": link.root or link.base, "company": link.company, "auth": link.auth,
+                  "username": link.username, "item_no": link.item_no,
+                  "locations_service": link.locations_service or "AF_Locations", "ledger_service": link.ledger_service or "AF_ItemLedger",
+                  "read_orders": bool(link.orders_service), "orders_service": link.orders_service or "AF_PurchaseLines",
+                  "send_drafts": bool(link.draft_service), "draft_service": link.draft_service or "AF_ItemJournal",
+                  "draft_template": link.draft_template or "ITEM", "draft_batch": link.draft_batch or "ASSETFUEL",
+                  "draft_issues": not link.draft_kinds or "issue" in link.draft_kinds,
+                  "draft_receipts": not link.draft_kinds or "receipt" in link.draft_kinds,
+                  "go_live": link.go_live.isoformat() if link.go_live else ""}
+    return {**values, "source": link.source, "has_password": bool(link.password), "password_lost": link.password is None,
+            "password_survives_restart": settings.secret_key_is_set,
+            "today": datetime.now(settings.timezone).date().isoformat()}
+
+
+def _connection_row(db: Session, body: ConnectionIn) -> BcConnection:
+    """A connection row from the form, not added to the database."""
+    try:
+        root, company, tenant = bclink.parse_address(body.server_url)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    values = body.model_dump(exclude={"password", "server_url", "company", "go_live", "switch"})
+    row = BcConnection(id=1, server_url=root, company=body.company.strip() or company, tenant=tenant,
+                       go_live=body.go_live.isoformat() if body.go_live else "", **values)
+    row.username, row.item_no = row.username.strip(), row.item_no.strip()
+    if body.password:
+        row.password_enc = encrypt(body.password)
+        return row
+    # The saved password only ever goes to the server and user it was typed for.
+    saved = bclink.load(db)
+    if not saved.password:
+        raise HTTPException(400, "Type the password")
+    if (saved.root.lower(), saved.username) != (root.lower(), row.username):
+        raise HTTPException(400, "The server link or user name changed. Type the password again.")
+    row.password_enc = encrypt(saved.password)
+    return row
+
+
+@router.get("/erp/connection")
+def get_connection(user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    return _connection_out(db)
+
+
+@router.post("/erp/connection/test")
+def test_connection(body: ConnectionIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Try the values in the form without saving them. Nothing is written to BC."""
+    link = bclink.from_row(_connection_row(db, body))
+    link.enabled = True
+    db.rollback()  # do not hold the database while waiting for the other server
+    return bc.test_link(link)
+
+
+@router.put("/erp/connection")
+def put_connection(body: ConnectionIn, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    try:
+        with bc.paused():
+            return _save_connection(db, user, body)
+    except bc.BcError as error:
+        raise HTTPException(503, str(error)) from error
+
+
+def _save_connection(db: Session, user: User, body: ConnectionIn) -> dict:
+    new, old = _connection_row(db, body), bclink.load(db)
+    if not new.company:
+        raise HTTPException(400, "Choose the company")
+    if new.send_drafts and not (new.draft_issues or new.draft_receipts):
+        raise HTTPException(400, "Choose GIN, GRN or both to send as draft entries")
+    if new.send_drafts and not new.go_live:
+        new.go_live = datetime.now(settings.timezone).date().isoformat()  # never send the whole past by accident
+    link = bclink.from_row(new)
+    if old.base and old.base.lower() != link.base.lower() and bc.has_copied_data(db):
+        if body.switch is None:
+            raise HTTPException(409, f"The app already holds entries from {old.company or 'the old link'}. "
+                                     "Is this a different company, or the same company at a new address?")
+        if body.switch == "fresh":
+            freed = bc.forget_company(db, user.id)
+            audit(db, user.id, "erp.company_changed", new.company, f"{freed} slips waiting again")
+    elif old.go_live != link.go_live and (link.go_live is None or (old.go_live and link.go_live < old.go_live)):
+        bc.read_again_from_start(db)  # earlier entries were skipped until now
+    new.updated_by = user.id
+    db.merge(new)
+    state = db.get(JobState, "bc")
+    if state:
+        state.last_error = ""
+    audit(db, user.id, "erp.connection_saved", new.company,
+          f"{new.server_url}, user {new.username}, {'on' if new.enabled else 'off'}, drafts {'on' if new.send_drafts else 'off'}"
+          + (", new password" if body.password else ""))
+    db.commit()
+    return {**_connection_out(db), "status": _erp_status(db)}
 
 
 class BcLinkIn(BaseModel):
@@ -1124,14 +1246,7 @@ def correction_detail(correction_id: str, user: User = Depends(current_user), db
     c = _get(db, CorrectionRequest, correction_id, "Correction")
     names = _names(db)
     return {**serialize.correction(c), "requested_by_name": names.get(c.requested_by or ""),
-            "effective_ml": _effective_ml(db, c.movement), "movement": serialize.movement(c.movement, names)}
-
-
-def _effective_ml(db: Session, m: Movement) -> int:
-    latest = db.scalar(select(CorrectionRequest).where(CorrectionRequest.movement_id == m.id,
-                                                       CorrectionRequest.status == "approved")
-                       .order_by(CorrectionRequest.decided_at.desc()).limit(1))
-    return latest.proposed_ml if latest else m.litres_ml
+            "effective_ml": effective_ml(db, c.movement), "movement": serialize.movement(c.movement, names)}
 
 
 @router.post("/corrections/{correction_id}/approve")
@@ -1140,7 +1255,7 @@ def approve_correction(correction_id: str, body: DecisionIn, user: User = Depend
     if cr.status != "open":
         raise HTTPException(400, "This correction is already decided")
     m = cr.movement
-    change = cr.proposed_ml - _effective_ml(db, m)
+    change = cr.proposed_ml - effective_ml(db, m)
     store_delta = {"receipt": change, "issue": -change}.get(m.kind, 0)
     asset_delta = change if m.asset_id and m.kind in ("issue", "outside") else 0
     if change:
@@ -1176,7 +1291,7 @@ def reject_correction(correction_id: str, body: DecisionIn, user: User = Depends
 @router.get("/settings")
 def get_settings(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return {"values": all_settings(db), "defaults": DEFAULT_SETTINGS,
-            "email_enabled": settings.email_enabled, "bc_enabled": settings.bc_enabled,
+            "email_enabled": settings.email_enabled, "bc_enabled": bclink.load(db).enabled,
             "text_enabled": settings.text_enabled, "text_channel": settings.text_channel if settings.text_enabled else ""}
 
 

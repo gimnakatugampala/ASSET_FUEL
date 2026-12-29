@@ -2,6 +2,10 @@
 
 Newest first. Branch: `claude/project-thread-kg8j22` (tablet UI and Sinhala: `claude/project-thread-momb3q`).
 
+## 2026-12-29
+- Dynamics link page in the admin web app (server link, sign-in, Test connection, purchase orders, draft GIN/GRN), with the link saved on the server instead of environment variables. An existing database only gains one table; nothing is wiped.
+- Tested against a pretend Business Central over HTTP. Not yet tried on the company's server: that needs the pages published, a user and a test company from IT.
+
 ## 2026-12-09 (late night)
 - Tablet app redesigned after the user's demo ("not user-friendly and not premium"): English and Sinhala, both orientations, every screen scrolls, a calmer premium look (see DECISIONS).
 - Language: a සිංහල | English switch on the setup and sign-in screens and in Tablet settings. It changes at once, without a restart, and is kept per tablet. Every tablet text is a string resource (about 430 texts, values/ and values-si/). Words to check with storekeepers: docs/project/SINHALA_WORDING.md.

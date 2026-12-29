@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import Asset, AuditLog, Counter, Movement, Setting
+from .models import Asset, AuditLog, CorrectionRequest, Counter, Movement, Setting
 
 DEFAULT_SETTINGS: dict[str, str] = {
     "max_issue_l_vehicle": "400",
@@ -83,6 +83,14 @@ def all_settings(db: Session) -> dict[str, str]:
 
 def store_stock_ml(db: Session, store_id: str) -> int:
     return db.scalar(select(func.coalesce(func.sum(Movement.store_delta_ml), 0)).where(Movement.store_id == store_id)) or 0
+
+
+def effective_ml(db: Session, m: Movement) -> int:
+    """The litres of a slip after its last approved correction."""
+    latest = db.scalar(select(CorrectionRequest).where(CorrectionRequest.movement_id == m.id,
+                                                       CorrectionRequest.status == "approved")
+                       .order_by(CorrectionRequest.decided_at.desc()).limit(1))
+    return latest.proposed_ml if latest else m.litres_ml
 
 
 def content_hash(data: dict) -> str:

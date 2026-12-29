@@ -39,7 +39,8 @@ class Settings:
     admin_dir: str = field(default_factory=lambda: _env("ASSET_FUEL_ADMIN_DIR"))
     run_jobs: bool = field(default_factory=lambda: _env("ASSET_FUEL_RUN_JOBS", "1") == "1")
 
-    # Business Central (read only). Leave the base URL empty to switch the link off.
+    # Business Central. An admin can enter the link in the admin web app instead (Setup > Dynamics); a saved
+    # link is used in place of these. Read them through bclink.load(db), never directly.
     bc_odata_base: str = field(default_factory=lambda: _env("BC_ODATA_BASE"))
     bc_auth: str = field(default_factory=lambda: _env("BC_AUTH", "basic"))  # basic | ntlm
     bc_username: str = field(default_factory=lambda: _env("BC_USERNAME"))
@@ -79,16 +80,9 @@ class Settings:
     twilio_from: str = field(default_factory=lambda: _env("TWILIO_FROM"))
 
     @property
-    def bc_enabled(self) -> bool:
-        return bool(self.bc_odata_base)
-
-    @property
-    def bc_po_enabled(self) -> bool:
-        return self.bc_enabled and bool(self.bc_purchase_lines_service)
-
-    @property
-    def bc_drafts_enabled(self) -> bool:
-        return self.bc_enabled and bool(self.bc_draft_service)
+    def secret_key_is_set(self) -> bool:
+        """False = a random key for this run only: sign-ins and the saved BC password do not survive a restart."""
+        return bool(_env("ASSET_FUEL_SECRET_KEY"))
 
     @property
     def text_enabled(self) -> bool:
