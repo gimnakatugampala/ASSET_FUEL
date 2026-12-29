@@ -44,6 +44,8 @@ Please check these words with two or three storekeepers before the pilot. To cha
 | Still needed: photo of the receipt | තව ඕනේ: රිසිට් එකේ ෆොටෝ එක | New (28 Dec): beside the grey button |
 | Change / Add name | වෙනස් කරන්න / නම දාන්න | New (28 Dec) |
 | Which delivery arrived? / How many litres arrived? | ආවේ කුමන ඩිලිවරි එකද? / ලීටර් කීයක් ආවද? | New (28 Dec) |
+| 400 L more than the delivery note. Check the litres. | ඩිලිවරි නෝට් එකට වඩා 400 L වැඩියි. ලීටර් ගණන බලන්න. | New (29 Dec) |
+| 60 L more than was sent. Check the litres. | එව්ව ගාණට වඩා 60 L වැඩියි. ලීටර් ගණන බලන්න. | New (29 Dec) |
 | More from the receipt | රිසිට් එකේ අනිත් විස්තර | New (28 Dec) |
 
 ## Things that stay in English on purpose

@@ -156,6 +156,46 @@ def test_short_delivery(client, setup, admin):
                "expected_ml": 6_600_000, "reference": "DN-55"}
     sync(client, setup, movements=[receipt])
     assert alerts(client, admin, "short_delivery")
+    assert not alerts(client, admin, "over_delivery")
+
+
+def test_more_than_the_delivery_note(client, setup, admin):
+    def receipt(slip, litres, **extra):
+        return dict({"id": uid(), "kind": "receipt", "slip_no": slip, "occurred_at": at(), "litres_ml": litres * 1000,
+                     "expected_ml": 6_600_000, "reference": "DN-56"}, **extra)
+    exact = receipt("GRN-10", 6_600)
+    little = receipt("GRN-11", 6_610, read_litres_ml=6_600_000)  # within the stock count limit (2%)
+    lot = receipt("GRN-12", 8_600, reference="")
+    no_note = receipt("GRN-13", 9_000, expected_ml=None)
+    assert len(sync(client, setup, movements=[exact, little, lot, no_note])["accepted"]) == 4
+    found = {a["movement_id"]: a for a in alerts(client, admin, "over_delivery")}
+    assert set(found) == {little["id"], lot["id"]}
+    assert found[little["id"]]["severity"] == "medium" and "DN-56" in found[little["id"]]["detail"]
+    assert found[lot["id"]]["severity"] == "high"
+    assert found[lot["id"]]["title"] == "KDW-FUEL1 added 2000 L more than the delivery note"
+    assert not alerts(client, admin, "reading_changed")  # one alert for one difference
+    changed = receipt("GRN-14", 7_000, expected_ml=7_000_000, read_litres_ml=6_600_000)  # the note's litres were changed
+    sync(client, setup, movements=[changed])
+    assert [a["movement_id"] for a in alerts(client, admin, "reading_changed")] == [changed["id"]]
+
+
+def test_more_received_than_bought(client, setup, admin):
+    bought = {"id": uid(), "kind": "purchase", "slip_no": "TR-KDW-A00031", "occurred_at": at(3), "litres_ml": 200_000,
+              "station_id": setup["station"]["id"], "reference": "88240", "recorded_by": setup["keeper"]["id"]}
+    received = {"id": uid(), "kind": "receipt", "slip_no": "GRN-KDW-A00031", "occurred_at": at(), "litres_ml": 260_000,
+                "purchase_id": bought["id"], "recorded_by": setup["keeper"]["id"]}
+    assert len(sync(client, setup, movements=[bought, received])["accepted"]) == 2
+    over = alerts(client, admin, "over_delivery")
+    assert len(over) == 1 and over[0]["severity"] == "high" and "60 L more than was bought" in over[0]["title"]
+
+
+def test_every_alert_rule_has_a_readable_name():
+    import re
+    from pathlib import Path
+    from assetfuel import alerts as rules
+    source = "".join(p.read_text(encoding="utf-8") for p in Path(rules.__file__).parent.rglob("*.py"))
+    raised = set(re.findall(r'raise_alert\(\s*db,\s*"(\w+)"', source))
+    assert "dip_short" in raised and raised <= set(rules.RULES), raised - set(rules.RULES)
 
 
 def test_typed_ratio_daily_check(client, setup, admin):

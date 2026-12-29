@@ -4,6 +4,9 @@ Newest first. "User" is the project owner (GIMNA).
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-29 | More litres than the delivery note: warn the storekeeper and tell the office, but let them save, because the note can be wrong. High alert above the stock count limit (2% or 20 L, whichever is more), medium below it | User asked for the warning; limits by Claude |
+| 2026-12-29 | A delivery that differs from its note raises one alert (short, or more than the note). "Receipt value changed by hand" is only for a delivery whose note litres were changed after the camera read them | Claude |
+| 2026-12-29 | A receipt value with no label beside it or above it is left empty for the storekeeper to type, never guessed: a lone "Rs 283.00" can be the price of one litre | Claude |
 | 2026-12-28 | Storekeeper screens: the old look, made lighter. The user first asked for something simpler, saw a version that asked one question per screen, preferred the old layout and chose "Old look, made lighter". The old layout stays; words are shorter, buttons bigger and each screen shows less. The step-by-step version is in the history of PR 13 (commit 0bf66dd) | User |
 | 2026-12-28 | Km (or machine hours) and work site stay on the litres screen as before, so the km/L and L/h reports keep their readings. Signer's name and job, extra receipt values and the count note are behind an "Add ..." button. With no receipt photo the extra receipt values open by themselves | Claude |
 | 2026-12-28 | Driver and storekeeper sign on one screen as before. For a machine the first signer is "Operator" unless changed | Claude |

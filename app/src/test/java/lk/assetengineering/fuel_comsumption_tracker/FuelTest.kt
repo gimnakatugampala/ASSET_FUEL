@@ -3,7 +3,9 @@ package lk.assetengineering.fuel_comsumption_tracker
 import lk.assetengineering.fuel_comsumption_tracker.core.EscPos
 import lk.assetengineering.fuel_comsumption_tracker.core.Fingerprint
 import lk.assetengineering.fuel_comsumption_tracker.core.Fuel
+import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptLayout
 import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptReader
+import lk.assetengineering.fuel_comsumption_tracker.core.TextPiece
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -150,6 +152,77 @@ class FuelTest {
         assertEquals("DN-88310", r.number)
         assertNull(r.amountCents)
         assertFalse(ReceiptReader.read("blurred").found)
+    }
+
+    /** A receipt as text recognition returns it: every label first, then every value, tilted by [degrees]. */
+    private fun columns(labels: List<String>, values: List<String>, degrees: Double = 0.0, step: Double = 50.0): List<TextPiece> {
+        val a = Math.toRadians(degrees)
+        fun piece(text: String, left: Double, y: Double): TextPiece {
+            val width = text.length * 18.0
+            val x = left + width / 2
+            return TextPiece(text, x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), width, 32.0, a)
+        }
+        return labels.mapIndexed { i, t -> piece(t, 20.0, i * step) } + values.mapIndexed { i, t -> piece(t, 560.0, i * step + 4) }
+    }
+
+    private val stationLabels = listOf("Receipt No", "Date", "Vehicle No", "Product", "Price per litre", "Quantity", "TOTAL")
+    private val stationValues = listOf("88231", "23/11/2026 09:12", "LN-3374", "Auto Diesel", "Rs 283.00", "40.00", "Rs 11,320.00")
+
+    @Test
+    fun readsLabelsAndValuesInSeparateColumns() {
+        val raw = (stationLabels + stationValues).joinToString("\n")
+        for (degrees in listOf(0.0, 6.0, -9.0)) {
+            val r = ReceiptReader.read(raw, ReceiptLayout.rows(columns(stationLabels, stationValues, degrees)))
+            assertEquals(40_000L, r.litresMl)
+            assertEquals(1_132_000L, r.amountCents)
+            assertEquals("88231", r.number)
+            assertEquals("23/11/2026 09:12", r.date)
+            assertEquals("LN-3374", r.plate)
+            assertTrue(r.text.contains("Quantity 40.00"))
+        }
+    }
+
+    @Test
+    fun aValueWithNoLabelBesideItIsNotGuessed() {
+        // The total is torn off: the price of one litre must not be taken for the amount paid.
+        val rows = ReceiptLayout.rows(columns(stationLabels.dropLast(1), stationValues.dropLast(1)))
+        val r = ReceiptReader.read((stationLabels.dropLast(1) + stationValues.dropLast(1)).joinToString("\n"), rows)
+        assertNull(r.amountCents)
+        assertEquals(40_000L, r.litresMl)
+    }
+
+    @Test
+    fun closeRowsStayApart() {
+        val rows = ReceiptLayout.rows(columns(listOf("Volume", "Amount"), listOf("30.50", "8,631.50"), step = 34.0))
+        assertEquals("Volume 30.50\nAmount 8,631.50", rows)
+        assertEquals("", ReceiptLayout.rows(emptyList()))
+    }
+
+    @Test
+    fun readsValuesUnderTheirHeadings() {
+        val table = ReceiptReader.read("BILL NO\n000452\nItem Qty Rate Amount\n1 Super Diesel 40.00 283.00 11,320.00")
+        assertEquals(40_000L, table.litresMl)
+        assertEquals(1_132_000L, table.amountCents)
+        assertEquals("000452", table.number)
+        val wrong = ReceiptReader.read("Item Qty Rate Amount\n1 Diesel 40.00 283.00 900.00") // does not multiply out
+        assertNull(wrong.litresMl)
+        assertNull(wrong.amountCents)
+        val note = ReceiptReader.read("DELIVERY NOTE NO\nDN-88310\nDescription Quantity\nAuto Diesel 6,600")
+        assertEquals(6_600_000L, note.litresMl)
+        assertEquals("DN-88310", note.number)
+        assertEquals(1_132_000L, ReceiptReader.read("TOTAL\nRs 11,320.00").amountCents)
+        assertNull(ReceiptReader.read("TOTAL\nCash 12,000.00").amountCents)
+        assertNull(ReceiptReader.read("Total litres 40.00").amountCents)
+    }
+
+    @Test
+    fun litresAboveTheDeliveryNote() {
+        assertEquals(400_000L, Fuel.overNote(7_000_000, 6_600_000))
+        assertNull(Fuel.overNote(6_600_000, 6_600_000))
+        assertNull(Fuel.overNote(6_000_000, 6_600_000))
+        assertNull(Fuel.overNote(7_000_000, null))
+        assertNull(Fuel.overNote(null, 6_600_000))
+        assertEquals(400_000L, Fuel.overNote(7_000_000, 13_200_000, 6_600_000)) // part of an order: the note counts
     }
 
     @Test

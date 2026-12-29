@@ -24,6 +24,15 @@ object Fuel {
 
     fun litresWithUnit(ml: Long): String = litres(ml) + " L"
 
+    /**
+     * Litres typed above what the delivery's paper says, or null. [expectedMl] is what was bought, sent, ordered or on the
+     * note; [readMl] is what the camera read on the note, given only when [expectedMl] did not come from the note.
+     */
+    fun overNote(typedMl: Long?, expectedMl: Long?, readMl: Long? = null): Long? {
+        val paper = listOfNotNull(expectedMl, readMl).filter { it > 0 }.minOrNull() ?: return null
+        return typedMl?.minus(paper)?.takeIf { it > 0 }
+    }
+
     /** Text typed on the keypad -> millilitres, or null when it is not a usable amount. */
     fun parseMl(text: String): Long? {
         if (text.isBlank() || text == ".") return null

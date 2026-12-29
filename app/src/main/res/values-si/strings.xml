@@ -325,6 +325,8 @@
     <string name="receive_count_hint">ලීටර් කීයක් ආවද?</string>
     <string name="receive_short_transit">%1$s අඩුයි: ගමනේදී අඩු වුණා කියලා ඇඩ්මින්ට දැනුම් දෙනවා.</string>
     <string name="receive_short_note">ඩිලිවරි නෝට් එකට වඩා %1$s අඩුයි. ඇඩ්මින්ට පෙනෙනවා.</string>
+    <string name="receive_over_transit">එව්ව ගාණට වඩා %1$s වැඩියි. ලීටර් ගණන බලන්න. ඇඩ්මින්ට පෙනෙනවා.</string>
+    <string name="receive_over_note">ඩිලිවරි නෝට් එකට වඩා %1$s වැඩියි. ලීටර් ගණන බලන්න. ඇඩ්මින්ට පෙනෙනවා.</string>
     <string name="receive_all">%1$s ම භාරගත්තා</string>
     <string name="receive_reference">PO හෝ ඩිලිවරි නෝට් අංකය</string>
     <string name="receive_note_litres">ඩිලිවරි නෝට් එකේ ලීටර් (තියෙනවා නම්)</string>

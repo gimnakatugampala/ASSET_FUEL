@@ -350,8 +350,16 @@ fun ReceiveScreen(tablet: Tablet, nav: Nav, actions: Actions, sync: () -> Unit) 
         purchaseId = p?.id
         chosen = what
     }
-    val warning = if (ml != null && expectedMl != null && ml < expectedMl) Note(stringResource(
-        if (purchase != null) R.string.receive_short_transit else R.string.receive_short_note, Fuel.litresWithUnit(expectedMl - ml))) else null
+    // With a purchase order, or with the note's litres left empty, the litres the camera read on the note count too.
+    val noteMl = if (purchase == null && receipt.photoPath != null && (orderId != null || expectedMl == null)) receipt.readLitresMl else null
+    val over = Fuel.overNote(ml, expectedMl, noteMl)
+    val warning = when {
+        over != null -> Note(stringResource(if (purchase != null) R.string.receive_over_transit else R.string.receive_over_note,
+            Fuel.litresWithUnit(over)), Tone.Bad)
+        ml != null && expectedMl != null && ml < expectedMl -> Note(stringResource(
+            if (purchase != null) R.string.receive_short_transit else R.string.receive_short_note, Fuel.litresWithUnit(expectedMl - ml)))
+        else -> null
+    }
     val missing = listOfNotNull(
         if (choosing) stringResource(R.string.need_delivery) else null,
         if (purchase == null) photoNeeded(receipt, R.string.need_note_photo) else null,

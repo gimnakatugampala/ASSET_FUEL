@@ -4,16 +4,21 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import lk.assetengineering.fuel_comsumption_tracker.core.Fingerprint
+import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptLayout
 import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptRead
 import lk.assetengineering.fuel_comsumption_tracker.core.ReceiptReader
+import lk.assetengineering.fuel_comsumption_tracker.core.TextPiece
 import java.io.File
 import kotlin.coroutines.resume
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /**
  * Reads a receipt photo on the tablet itself (ML Kit text recognition, works offline),
@@ -25,18 +30,28 @@ object ReceiptScanner {
         val bitmap = BitmapFactory.decodeFile(file.path) ?: return@withContext ReceiptRead()
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
-            val text = suspendCancellableCoroutine<String> { done ->
+            val text = suspendCancellableCoroutine<Text?> { done ->
                 recognizer.process(InputImage.fromBitmap(bitmap, 0))
-                    .addOnSuccessListener { done.resume(it.text) }
-                    .addOnFailureListener { done.resume("") }
-            }
-            ReceiptReader.read(text)
+                    .addOnSuccessListener { done.resume(it) }
+                    .addOnFailureListener { done.resume(null) }
+            } ?: return@withContext ReceiptRead()
+            // Labels and values are often in separate columns, so the text is put back in rows by position first.
+            ReceiptReader.read(text.text, ReceiptLayout.rows(pieces(text)).ifEmpty { text.text })
         } catch (error: Exception) {
             ReceiptRead()
         } finally {
             recognizer.close()
             bitmap.recycle()
         }
+    }
+
+    /** Every line of text with its place on the photo, from its four corners (first the top left, then clockwise). */
+    private fun pieces(text: Text): List<TextPiece> = text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+        val p = line.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
+        TextPiece(line.text, p.sumOf { it.x } / 4.0, p.sumOf { it.y } / 4.0,
+            hypot((p[1].x - p[0].x).toDouble(), (p[1].y - p[0].y).toDouble()),
+            hypot((p[3].x - p[0].x).toDouble(), (p[3].y - p[0].y).toDouble()),
+            atan2((p[1].y - p[0].y).toDouble(), (p[1].x - p[0].x).toDouble()))
     }
 
     /** 64-bit difference hash of the photo, or "" when it cannot be read. */
